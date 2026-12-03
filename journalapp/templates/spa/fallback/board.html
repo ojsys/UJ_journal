@@ -1,0 +1,1 @@
+<main><h1>Editorial board — {{ journal.name }}</h1><ul>{% for m in members %}<li>{{ m.display_name }}{% if m.position %}, {{ m.position }}{% endif %}{% if m.affiliation %} ({{ m.affiliation }}){% endif %}</li>{% endfor %}</ul></main>

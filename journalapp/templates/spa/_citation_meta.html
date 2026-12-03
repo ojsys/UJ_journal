@@ -1,0 +1,14 @@
+<meta name="citation_title" content="{{ c.title }}">
+{% for a in c.authors %}<meta name="citation_author" content="{{ a.name }}">
+{% if a.affiliation %}<meta name="citation_author_institution" content="{{ a.affiliation }}">{% endif %}
+{% endfor %}{% if c.date %}<meta name="citation_publication_date" content="{{ c.date }}">{% endif %}
+{% if c.journal %}<meta name="citation_journal_title" content="{{ c.journal }}">{% endif %}
+{% for issn in c.issns %}<meta name="citation_issn" content="{{ issn }}">
+{% endfor %}{% if c.volume %}<meta name="citation_volume" content="{{ c.volume }}">{% endif %}
+{% if c.issue %}<meta name="citation_issue" content="{{ c.issue }}">{% endif %}
+{% if c.firstpage %}<meta name="citation_firstpage" content="{{ c.firstpage }}">{% endif %}
+{% if c.lastpage %}<meta name="citation_lastpage" content="{{ c.lastpage }}">{% endif %}
+{% if c.doi %}<meta name="citation_doi" content="{{ c.doi }}">{% endif %}
+{% if c.keywords %}<meta name="citation_keywords" content="{{ c.keywords }}">{% endif %}
+{% if c.pdf_url %}<meta name="citation_pdf_url" content="{{ c.pdf_url }}">{% endif %}
+<meta name="citation_abstract_html_url" content="{{ c.abstract_url }}">

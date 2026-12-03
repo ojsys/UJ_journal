@@ -13,20 +13,16 @@ import uuid
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.core.mail import EmailMultiAlternatives
 from django.http import HttpResponse, HttpResponseBadRequest
-from django.shortcuts import get_object_or_404, redirect, render
-from django.template.loader import render_to_string
+from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.html import strip_tags
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
 from . import paystack
 from .models import Payment, Submission
-from .permissions import DECISION_ROLES, has_journal_role, journal_staff_required
-from .utils import get_from_email
+from .permissions import DECISION_ROLES, has_journal_role
 
 logger = logging.getLogger('journalapp')
 
@@ -65,24 +61,12 @@ def ensure_payment_requested(submission, request):
         submission.status = 'awaiting_payment'
         submission.save(update_fields=['status'])
 
-    try:
-        pay_url = request.build_absolute_uri(reverse('submission_detail', args=[submission.pk]))
-        html = render_to_string('emails/payment_request.html', {
-            'submission': submission,
-            'author': submission.author,
-            'amount': fee.amount,
-            'currency': fee.currency,
-            'pay_url': pay_url,
-        })
-        email = EmailMultiAlternatives(
-            subject=f'Publication fee for your accepted article — {submission.title or submission.anonymized_identifier}',
-            body=strip_tags(html), from_email=get_from_email(),
-            to=[submission.author.email],
-        )
-        email.attach_alternative(html, "text/html")
-        email.send()
-    except Exception:
-        logger.error('Payment request email failed for submission %s', submission.pk, exc_info=True)
+    from . import emails
+    emails.send_templated_email('payment_request', [submission.author.email], {
+        **emails.submission_context(submission, request),
+        'amount': f'{fee.currency} {fee.amount:,.2f}',
+        'payment_url': request.build_absolute_uri(reverse('submission_detail', args=[submission.pk])),
+    }, journal=submission.journal)
 
     return payment
 
@@ -113,50 +97,6 @@ def _mark_success(payment, paystack_data):
 # ---------------------------------------------------------------------------
 # Editor: request payment / waive
 # ---------------------------------------------------------------------------
-
-@journal_staff_required(roles=DECISION_ROLES)
-@require_POST
-def request_payment(request, pk):
-    submission = get_object_or_404(Submission, pk=pk)
-
-    if submission.active_fee is None:
-        messages.info(request, 'This journal has no active publication fee.')
-        return redirect('admin_submission_detail', pk=pk)
-    if submission.is_paid:
-        messages.info(request, 'The publication fee is already settled.')
-        return redirect('admin_submission_detail', pk=pk)
-
-    ensure_payment_requested(submission, request)
-    messages.success(request, 'The author has been notified to pay the publication fee.')
-    return redirect('admin_submission_detail', pk=pk)
-
-
-@journal_staff_required(roles=DECISION_ROLES)
-@require_POST
-def waive_payment(request, pk):
-    submission = get_object_or_404(Submission, pk=pk)
-    reason = request.POST.get('reason', '').strip()
-
-    fee = submission.active_fee
-    payment = _pending_payment(submission) or Payment.objects.create(
-        submission=submission, author=submission.author,
-        amount=fee.amount if fee else 0,
-        currency=fee.currency if fee else 'NGN',
-        reference=_new_reference(),
-    )
-    payment.status = 'waived'
-    payment.waived_by = request.user
-    payment.waiver_reason = reason
-    payment.save()
-
-    if submission.status == 'awaiting_payment':
-        submission.status = 'approved'
-        submission.save(update_fields=['status'])
-
-    from .submission_views import log_submission_action
-    log_submission_action(submission, request.user, 'Publication fee waived', {'reason': reason})
-    messages.success(request, 'Publication fee waived. The article can now be published.')
-    return redirect('admin_submission_detail', pk=pk)
 
 
 # ---------------------------------------------------------------------------

@@ -34,7 +34,12 @@ WORKFLOW_ROLES = (JournalRole.ROLE_CHIEF_EDITOR, JournalRole.ROLE_EDITOR)
 DECISION_ROLES = (JournalRole.ROLE_CHIEF_EDITOR,)
 
 # Any journal-scoped role at all.
-ANY_ROLE = tuple(choice[0] for choice in JournalRole.ROLE_CHOICES)
+# Any editorial role. The per-journal Reviewer role is excluded on purpose: it
+# grants no editorial access.
+ANY_ROLE = JournalRole.EDITORIAL_ROLES
+
+# Roles that run production: issues, articles, payments.
+PRODUCTION_ROLES = (JournalRole.ROLE_CHIEF_EDITOR, JournalRole.ROLE_MANAGING_EDITOR)
 
 
 def is_site_admin(user):
@@ -49,7 +54,7 @@ def is_site_admin(user):
 def has_journal_role(user, journal, roles=None):
     """Return ``True`` if ``user`` may act on ``journal`` in one of ``roles``.
 
-    ``roles=None`` means "any journal role". Site admins always pass.
+    ``roles=None`` means "any editorial role" (not Reviewer). Site admins always pass.
     """
     if not (user and user.is_authenticated):
         return False
@@ -59,8 +64,8 @@ def has_journal_role(user, journal, roles=None):
         return False
 
     qs = JournalRole.objects.filter(user=user, journal=journal)
-    if roles:
-        qs = qs.filter(role__in=roles)
+    # No roles given means any *editorial* role, never the Reviewer pool role.
+    qs = qs.filter(role__in=roles or ANY_ROLE)
     return qs.exists()
 
 
@@ -76,8 +81,8 @@ def journals_for(user, roles=None):
         return Journal.objects.all()
 
     qs = JournalRole.objects.filter(user=user)
-    if roles:
-        qs = qs.filter(role__in=roles)
+    # No roles given means any *editorial* role, never the Reviewer pool role.
+    qs = qs.filter(role__in=roles or ANY_ROLE)
     return Journal.objects.filter(pk__in=qs.values('journal_id'))
 
 

@@ -1,0 +1,7 @@
+<main><article><h1>{{ article.title }}</h1>
+<p>{% for a in authors %}{{ a.name }}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+{% if journal %}<p><a href="{% url 'journal_home' journal.slug %}">{{ journal.name }}</a>{% if article.issue %}, {{ article.issue.label }}{% endif %}{% if article.page_numbers %}, pp. {{ article.page_numbers }}{% endif %}</p>{% endif %}
+<h2>Abstract</h2>{{ abstract|safe }}
+{% if article.keywords %}<p>Keywords: {{ article.keywords }}</p>{% endif %}
+{% if article.doi %}<p>DOI: <a href="https://doi.org/{{ article.doi }}">{{ article.doi }}</a></p>{% endif %}
+{% if pdf %}<p><a href="{{ pdf }}">Download PDF</a></p>{% endif %}</article></main>

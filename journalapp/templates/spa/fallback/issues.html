@@ -1,0 +1,1 @@
+<main><h1>{% if journal %}Issues — {{ journal.name }}{% else %}Archives{% endif %}</h1><ul>{% for i in issues %}<li><a href="{% url 'issue_detail' i.journal.slug i.pk %}">{% if not journal %}{{ i.journal.short_name }} {% endif %}{{ i.label }}</a></li>{% endfor %}</ul></main>
