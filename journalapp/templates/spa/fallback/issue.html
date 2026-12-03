@@ -1,0 +1,2 @@
+<main><h1>{{ journal.name }} — {{ label }}</h1>{% if issue.title %}<p>{{ issue.title }}</p>{% endif %}
+<ol>{% for a in articles %}<li><a href="{% url 'article_detail' a.pk %}">{{ a.title }}</a>{% if a.page_numbers %} (pp. {{ a.page_numbers }}){% endif %}</li>{% endfor %}</ol></main>

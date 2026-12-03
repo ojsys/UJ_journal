@@ -1,0 +1,47 @@
+/* Rich-text editor (components/RichText.tsx) and rendered rich text (.rich). */
+.rte { border: 1px solid var(--border-input); border-radius: var(--radius-sm); background: #fff; font-weight: 400; }
+.rte:focus-within { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.rte--error { border-color: var(--red); }
+.rte--disabled { background: var(--surface-2); opacity: .8; }
+.rte__bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px;
+  border-bottom: 1px solid var(--border); background: var(--surface-2);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0; position: sticky; top: 0; z-index: 1;
+}
+.rte__btn {
+  min-width: 32px; height: 32px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; line-height: 1;
+}
+.rte__btn:hover:not(:disabled) { background: var(--track); }
+.rte__btn:focus-visible { box-shadow: var(--focus); }
+.rte__btn[aria-pressed='true'] { background: var(--ink); color: #fff; }
+.rte__btn:disabled { opacity: .4; cursor: default; }
+.rte__sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
+.rte__link { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+.rte__link .input { flex: 1 1 220px; min-height: 36px; }
+.rte__loading { display: grid; place-items: center; color: var(--muted); font-size: 13px; }
+.rte__host .rte__body {
+  min-height: var(--rte-min, 140px); max-height: 70vh; overflow-y: auto;
+  padding: 12px 14px; outline: none; line-height: 1.6; color: var(--ink); overflow-wrap: anywhere;
+}
+.rte__host .rte__body > :first-child { margin-top: 0; }
+.rte__host .rte__body p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder); color: var(--muted); float: left; height: 0; pointer-events: none;
+}
+.rte__foot { display: flex; justify-content: space-between; gap: 12px; }
+.rte__count { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rte__count--over { color: var(--red); font-weight: 600; }
+
+/* Shared typography for the editor body and for rendered rich text. */
+.rte__body, .rich { font-size: 15px; }
+.rte__body p, .rich p, .rte__body ul, .rich ul, .rte__body ol, .rich ol, .rte__body blockquote, .rich blockquote { margin: 0 0 10px; }
+.rte__body ul, .rich ul, .rte__body ol, .rich ol { padding-left: 24px; }
+.rte__body li > p, .rich li > p { margin: 0; }
+.rte__body h2, .rich h2 { font-size: 19px; margin: 18px 0 8px; line-height: 1.3; }
+.rte__body h3, .rich h3 { font-size: 16px; margin: 14px 0 6px; line-height: 1.3; }
+.rte__body h4, .rich h4 { font-size: 15px; margin: 12px 0 6px; }
+.rte__body blockquote, .rich blockquote { border-left: 3px solid var(--border); padding-left: 12px; color: var(--ink-2); }
+.rte__body hr, .rich hr { border: 0; border-top: 1px solid var(--border); margin: 16px 0; }
+.rte__body a, .rich a { color: var(--link); text-decoration: underline; }
+.rte__body sub, .rte__body sup, .rich sub, .rich sup { font-size: .75em; line-height: 0; }
+.rich > :last-child { margin-bottom: 0; }

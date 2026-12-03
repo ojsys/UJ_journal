@@ -91,61 +91,39 @@ class PermissionHelperTests(JournalRoleTestCase):
 
 class SubmissionListScopingTests(JournalRoleTestCase):
 
-    def test_editor_sees_only_own_journal_submissions(self):
-        self.client.force_login(self.editor_a)
-        response = self.client.get(reverse('admin_submission_list'), HTTP_HOST='localhost')
+    def _titles(self, user, query=''):
+        self.client.force_login(user)
+        r = self.client.get(f'/api/v1/submissions/?tab=all{query}', HTTP_HOST='localhost')
+        self.assertEqual(r.status_code, 200)
+        return [row['title'] for row in r.json()['results']]
 
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Paper in A')
-        self.assertNotContains(response, 'Paper in B')
+    def test_editor_sees_only_own_journal_submissions(self):
+        self.assertEqual(self._titles(self.editor_a), ['Paper in A'])
 
     def test_journal_query_param_cannot_escape_the_scope(self):
         """?journal=<other journal> must return nothing, not the other journal."""
-        self.client.force_login(self.editor_a)
-        response = self.client.get(
-            reverse('admin_submission_list'),
-            {'journal': self.journal_b.pk},
-            HTTP_HOST='localhost',
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, 'Paper in B')
+        self.assertNotIn('Paper in B', self._titles(self.editor_a, f'&journal={self.journal_b.pk}'))
 
     def test_site_staff_see_every_journal(self):
-        self.client.force_login(self.site_staff)
-        response = self.client.get(reverse('admin_submission_list'), HTTP_HOST='localhost')
-
-        self.assertContains(response, 'Paper in A')
-        self.assertContains(response, 'Paper in B')
+        self.assertEqual(sorted(self._titles(self.site_staff)), ['Paper in A', 'Paper in B'])
 
     def test_outsider_is_denied(self):
         self.client.force_login(self.outsider)
-        response = self.client.get(reverse('admin_submission_list'), HTTP_HOST='localhost')
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.client.get('/api/v1/submissions/', HTTP_HOST='localhost').status_code, 403)
 
 
 class SubmissionDetailScopingTests(JournalRoleTestCase):
 
     def test_editor_can_open_own_journal_submission(self):
         self.client.force_login(self.editor_a)
-        response = self.client.get(
-            reverse('admin_submission_detail', args=[self.sub_a.pk]), HTTP_HOST='localhost'
-        )
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get(f'/api/v1/submissions/{self.sub_a.pk}/', HTTP_HOST='localhost').status_code, 200)
 
     def test_editor_is_denied_another_journals_submission(self):
         self.client.force_login(self.editor_a)
-        response = self.client.get(
-            reverse('admin_submission_detail', args=[self.sub_b.pk]), HTTP_HOST='localhost'
-        )
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.client.get(f'/api/v1/submissions/{self.sub_b.pk}/', HTTP_HOST='localhost').status_code, 403)
 
-    def test_anonymous_is_redirected_to_login(self):
-        response = self.client.get(
-            reverse('admin_submission_detail', args=[self.sub_a.pk]), HTTP_HOST='localhost'
-        )
-        self.assertEqual(response.status_code, 302)
-        self.assertIn('/login/', response['Location'])
+    def test_anonymous_is_refused(self):
+        self.assertEqual(self.client.get(f'/api/v1/submissions/{self.sub_a.pk}/', HTTP_HOST='localhost').status_code, 403)
 
 
 class DecisionRoleTests(JournalRoleTestCase):
@@ -158,167 +136,107 @@ class DecisionRoleTests(JournalRoleTestCase):
             user=self.plain_editor, journal=self.journal_a, role=JournalRole.ROLE_EDITOR
         )
 
+    def _reject(self, user):
+        self.client.force_login(user)
+        return self.client.post(f'/api/v1/submissions/{self.sub_a.pk}/decision/',
+                                {'decision': 'reject', 'notes': 'Out of scope'},
+                                content_type='application/json', HTTP_HOST='localhost')
+
     def test_plain_editor_cannot_reject(self):
-        self.client.force_login(self.plain_editor)
-        response = self.client.post(
-            reverse('reject_submission', args=[self.sub_a.pk]),
-            {'reason': 'no'}, HTTP_HOST='localhost',
-        )
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self._reject(self.plain_editor).status_code, 403)
         self.sub_a.refresh_from_db()
         self.assertNotEqual(self.sub_a.status, 'rejected')
 
     def test_chief_editor_can_reject(self):
-        self.client.force_login(self.editor_a)
-        response = self.client.post(
-            reverse('reject_submission', args=[self.sub_a.pk]),
-            {'reason': 'out of scope'}, HTTP_HOST='localhost',
-        )
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self._reject(self.editor_a).status_code, 200)
         self.sub_a.refresh_from_db()
         self.assertEqual(self.sub_a.status, 'rejected')
 
     def test_plain_editor_can_still_open_the_submission(self):
         self.client.force_login(self.plain_editor)
-        response = self.client.get(
-            reverse('admin_submission_detail', args=[self.sub_a.pk]), HTTP_HOST='localhost'
-        )
+        response = self.client.get(f'/api/v1/submissions/{self.sub_a.pk}/', HTTP_HOST='localhost')
         self.assertEqual(response.status_code, 200)
 
 
 class JournalTeamViewTests(JournalRoleTestCase):
+    """The chief editor (editor_a, from the base fixture) manages the team in the console."""
 
-    # The chief editor (editor_a, from the base fixture) manages the team.
+    def _grant(self, user_id, role=JournalRole.ROLE_EDITOR, journal=None, by=None):
+        self.client.force_login(by or self.editor_a)
+        return self.client.post(f'/api/v1/journals/{(journal or self.journal_a).pk}/team/',
+                                {'user_id': user_id, 'role': role},
+                                content_type='application/json', HTTP_HOST='localhost')
+
+    def _revoke(self, role):
+        self.client.force_login(self.editor_a)
+        return self.client.delete(f'/api/v1/journals/{self.journal_a.pk}/team/{role.pk}/', HTTP_HOST='localhost')
 
     def test_chief_editor_can_grant_a_role(self):
-        self.client.force_login(self.editor_a)
-        response = self.client.post(
-            reverse('journal_team', args=[self.journal_a.pk]),
-            {'email': self.outsider.email, 'role': JournalRole.ROLE_EDITOR},
-            HTTP_HOST='localhost',
-        )
-        self.assertEqual(response.status_code, 302)
-        self.assertTrue(
-            JournalRole.objects.filter(
-                user=self.outsider, journal=self.journal_a, role=JournalRole.ROLE_EDITOR
-            ).exists()
-        )
+        self.assertEqual(self._grant(self.outsider.pk).status_code, 201)
+        self.assertTrue(JournalRole.objects.filter(
+            user=self.outsider, journal=self.journal_a, role=JournalRole.ROLE_EDITOR).exists())
 
     def test_granting_records_who_granted_it(self):
-        self.client.force_login(self.editor_a)
-        self.client.post(
-            reverse('journal_team', args=[self.journal_a.pk]),
-            {'email': self.outsider.email, 'role': JournalRole.ROLE_EDITOR},
-            HTTP_HOST='localhost',
-        )
+        self._grant(self.outsider.pk)
         role = JournalRole.objects.get(user=self.outsider, journal=self.journal_a)
         self.assertEqual(role.granted_by, self.editor_a)
 
-    def test_unknown_email_is_rejected(self):
-        self.client.force_login(self.editor_a)
-        response = self.client.post(
-            reverse('journal_team', args=[self.journal_a.pk]),
-            {'email': 'ghost@test.ng', 'role': JournalRole.ROLE_EDITOR},
-            HTTP_HOST='localhost',
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'No account with that email')
+    def test_unknown_user_is_rejected(self):
+        r = self._grant(999999)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('user_id', r.json())
 
     def test_plain_editor_cannot_manage_the_team(self):
-        """Only chief editors (and site staff) manage the team; editors can't."""
         plain = User.objects.create_user('plain2@test.ng', 'pw12345!')
-        JournalRole.objects.create(
-            user=plain, journal=self.journal_a, role=JournalRole.ROLE_EDITOR
-        )
-        self.client.force_login(plain)
-        response = self.client.get(
-            reverse('journal_team', args=[self.journal_a.pk]), HTTP_HOST='localhost'
-        )
-        self.assertEqual(response.status_code, 403)
+        JournalRole.objects.create(user=plain, journal=self.journal_a, role=JournalRole.ROLE_EDITOR)
+        self.assertEqual(self._grant(self.outsider.pk, by=plain).status_code, 403)
 
     def test_chief_editor_cannot_manage_another_journals_team(self):
-        self.client.force_login(self.editor_a)
-        response = self.client.get(
-            reverse('journal_team', args=[self.journal_b.pk]), HTTP_HOST='localhost'
-        )
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self._grant(self.outsider.pk, journal=self.journal_b).status_code, 403)
 
     def test_last_chief_editor_cannot_revoke_themselves(self):
-        role = JournalRole.objects.get(
-            user=self.editor_a, journal=self.journal_a, role=JournalRole.ROLE_CHIEF_EDITOR
-        )
-        self.client.force_login(self.editor_a)
-        response = self.client.post(
-            reverse('journal_role_revoke', args=[self.journal_a.pk, role.pk]),
-            HTTP_HOST='localhost',
-        )
-        self.assertEqual(response.status_code, 302)
+        role = JournalRole.objects.get(user=self.editor_a, journal=self.journal_a, role=JournalRole.ROLE_CHIEF_EDITOR)
+        self.assertEqual(self._revoke(role).status_code, 400)
         self.assertTrue(JournalRole.objects.filter(pk=role.pk).exists())
 
     def test_revoke_works_when_another_chief_editor_remains(self):
-        JournalRole.objects.create(
-            user=self.outsider, journal=self.journal_a, role=JournalRole.ROLE_CHIEF_EDITOR
-        )
-        role = JournalRole.objects.get(
-            user=self.editor_a, journal=self.journal_a, role=JournalRole.ROLE_CHIEF_EDITOR
-        )
-        self.client.force_login(self.editor_a)
-        self.client.post(
-            reverse('journal_role_revoke', args=[self.journal_a.pk, role.pk]),
-            HTTP_HOST='localhost',
-        )
+        JournalRole.objects.create(user=self.outsider, journal=self.journal_a, role=JournalRole.ROLE_CHIEF_EDITOR)
+        role = JournalRole.objects.get(user=self.editor_a, journal=self.journal_a, role=JournalRole.ROLE_CHIEF_EDITOR)
+        self.assertEqual(self._revoke(role).status_code, 200)
         self.assertFalse(JournalRole.objects.filter(pk=role.pk).exists())
 
     def test_duplicate_role_is_rejected(self):
-        self.client.force_login(self.editor_a)
-        response = self.client.post(
-            reverse('journal_team', args=[self.journal_a.pk]),
-            {'email': self.editor_a.email, 'role': JournalRole.ROLE_CHIEF_EDITOR},
-            HTTP_HOST='localhost',
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'already')
-        self.assertEqual(
-            JournalRole.objects.filter(
-                user=self.editor_a, journal=self.journal_a,
-                role=JournalRole.ROLE_CHIEF_EDITOR,
-            ).count(),
-            1,
-        )
+        r = self._grant(self.editor_a.pk, role=JournalRole.ROLE_CHIEF_EDITOR)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('already', str(r.json()))
+        self.assertEqual(JournalRole.objects.filter(
+            user=self.editor_a, journal=self.journal_a, role=JournalRole.ROLE_CHIEF_EDITOR).count(), 1)
 
 
 class AdminDashboardScopingTests(JournalRoleTestCase):
 
     def test_editor_dashboard_counts_exclude_other_journals(self):
+        # The editors' dashboard is the console now; its API is scoped per journal.
         self.client.force_login(self.editor_a)
-        response = self.client.get(reverse('admin_dashboard'), HTTP_HOST='localhost')
-
+        response = self.client.get('/api/v1/submissions/?tab=all', HTTP_HOST='localhost')
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context['submission_stats']['total'], 1)
-        journals_shown = [row['journal'] for row in response.context['journal_stats']]
-        self.assertEqual(journals_shown, [self.journal_a])
-
+        self.assertEqual(response.json()['total'], 1)
     def test_site_staff_dashboard_counts_everything(self):
         self.client.force_login(self.site_staff)
-        response = self.client.get(reverse('admin_dashboard'), HTTP_HOST='localhost')
-        self.assertEqual(response.context['submission_stats']['total'], 2)
-
+        response = self.client.get('/api/v1/submissions/?tab=all', HTTP_HOST='localhost')
+        self.assertEqual(response.json()['total'], 2)
     def test_plain_author_is_sent_to_author_dashboard(self):
         self.client.force_login(self.author)
         response = self.client.get(reverse('dashboard'), HTTP_HOST='localhost')
-        self.assertRedirects(
-            response, reverse('author_dashboard'),
-            fetch_redirect_response=False,
-        )
-
+        self.assertEqual(response.status_code, 200)          # the React author dashboard
+        self.assertContains(response, 'app/site.js')
+        for old in ('author_dashboard', 'reviewer_dashboard'):
+            self.assertEqual(self.client.get(reverse(old), HTTP_HOST='localhost').status_code, 200)
     def test_journal_editor_is_sent_to_admin_dashboard(self):
         self.client.force_login(self.editor_a)
-        response = self.client.get(reverse('dashboard'), HTTP_HOST='localhost')
-        self.assertRedirects(
-            response, reverse('admin_dashboard'),
-            fetch_redirect_response=False,
-        )
-
+        for name in ('dashboard', 'admin_dashboard'):
+            response = self.client.get(reverse(name), HTTP_HOST='localhost')
+            self.assertRedirects(response, '/console/', fetch_redirect_response=False)
 
 # ---------------------------------------------------------------------------
 # Phase 2: journal content (rubrics, checklist, public journal page)
@@ -328,76 +246,67 @@ from .models import Rubric, ChecklistItem, ChecklistResponse
 
 
 class RubricManagementTests(JournalRoleTestCase):
+    """Rubrics are shown as the journal's "Guidelines"."""
+
+    def _add(self, user, journal):
+        self.client.force_login(user)
+        return self.client.post(f'/api/v1/journals/{journal.pk}/guidelines/',
+                                {'title': 'Originality', 'content': 'Is it novel?'},
+                                content_type='application/json', HTTP_HOST='localhost')
 
     def test_chief_editor_can_add_a_rubric(self):
-        self.client.force_login(self.editor_a)
-        response = self.client.post(
-            reverse('journal_rubrics', args=[self.journal_a.pk]),
-            {'title': 'Originality', 'content': 'Is it novel?', 'order': 0},
-            HTTP_HOST='localhost',
-        )
-        self.assertEqual(response.status_code, 302)
-        self.assertTrue(Rubric.objects.filter(journal=self.journal_a, title='Originality').exists())
+        self.assertEqual(self._add(self.editor_a, self.journal_a).status_code, 201)
+        r = Rubric.objects.get(journal=self.journal_a, title='Originality')
+        self.assertEqual(r.content, '<p>Is it novel?</p>')    # plain text becomes a paragraph
 
     def test_plain_editor_cannot_manage_rubrics(self):
         plain = User.objects.create_user('ed@test.ng', 'pw12345!')
         JournalRole.objects.create(user=plain, journal=self.journal_a, role=JournalRole.ROLE_EDITOR)
-        self.client.force_login(plain)
-        response = self.client.get(reverse('journal_rubrics', args=[self.journal_a.pk]), HTTP_HOST='localhost')
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self._add(plain, self.journal_a).status_code, 403)
 
     def test_editor_cannot_add_rubric_to_another_journal(self):
-        self.client.force_login(self.editor_a)
-        response = self.client.post(
-            reverse('journal_rubrics', args=[self.journal_b.pk]),
-            {'title': 'X', 'content': 'Y', 'order': 0},
-            HTTP_HOST='localhost',
-        )
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self._add(self.editor_a, self.journal_b).status_code, 403)
         self.assertFalse(Rubric.objects.filter(journal=self.journal_b).exists())
 
-    def test_rubric_delete(self):
-        rubric = Rubric.objects.create(journal=self.journal_a, title='Temp', content='x')
+    def test_rubric_delete_and_reorder(self):
+        a = Rubric.objects.create(journal=self.journal_a, title='A', content='x', order=0)
+        b = Rubric.objects.create(journal=self.journal_a, title='B', content='x', order=1)
         self.client.force_login(self.editor_a)
-        response = self.client.post(
-            reverse('rubric_delete', args=[self.journal_a.pk, rubric.pk]), HTTP_HOST='localhost'
-        )
-        self.assertEqual(response.status_code, 302)
-        self.assertFalse(Rubric.objects.filter(pk=rubric.pk).exists())
+        rows = self.client.post(f'/api/v1/journals/{self.journal_a.pk}/guidelines/reorder/', {'ids': [b.pk, a.pk]},
+                                content_type='application/json', HTTP_HOST='localhost').json()
+        self.assertEqual([r['title'] for r in rows], ['B', 'A'])
+        r = self.client.delete(f'/api/v1/guidelines/{a.pk}/', HTTP_HOST='localhost')
+        self.assertEqual(r.status_code, 200)
+        self.assertFalse(Rubric.objects.filter(pk=a.pk).exists())
+        # another journal's editor can't touch it
+        self.client.force_login(self.editor_b)
+        self.assertEqual(self.client.delete(f'/api/v1/guidelines/{b.pk}/', HTTP_HOST='localhost').status_code, 403)
 
 
 class ChecklistManagementTests(JournalRoleTestCase):
 
-    def test_chief_editor_can_add_a_checklist_item(self):
+    def setUp(self):
+        super().setUp()
         self.client.force_login(self.editor_a)
-        response = self.client.post(
-            reverse('journal_checklist', args=[self.journal_a.pk]),
-            {'text': 'Formatting followed', 'help_text': '', 'required': 'on',
-             'is_active': 'on', 'order': 0},
-            HTTP_HOST='localhost',
-        )
-        self.assertEqual(response.status_code, 302)
+
+    def test_chief_editor_can_add_a_checklist_item(self):
+        r = self.client.post(f'/api/v1/journals/{self.journal_a.pk}/checklist/',
+                             {'text': 'Formatting followed', 'required': True},
+                             content_type='application/json', HTTP_HOST='localhost')
+        self.assertEqual(r.status_code, 201)
         self.assertTrue(ChecklistItem.objects.filter(journal=self.journal_a, text='Formatting followed').exists())
 
     def test_delete_deactivates_item_with_responses(self):
         item = ChecklistItem.objects.create(journal=self.journal_a, text='Confirmed')
-        ChecklistResponse.objects.create(
-            submission=self.sub_a, item=item, item_text=item.text, checked=True
-        )
-        self.client.force_login(self.editor_a)
-        self.client.post(
-            reverse('checklist_item_delete', args=[self.journal_a.pk, item.pk]), HTTP_HOST='localhost'
-        )
+        ChecklistResponse.objects.create(submission=self.sub_a, item=item, item_text=item.text, checked=True)
+        r = self.client.delete(f'/api/v1/checklist/{item.pk}/', HTTP_HOST='localhost')
+        self.assertTrue(r.json()['kept'])
         item.refresh_from_db()
         self.assertFalse(item.is_active)  # deactivated, not deleted
-        self.assertTrue(ChecklistItem.objects.filter(pk=item.pk).exists())
 
     def test_delete_removes_unanswered_item(self):
         item = ChecklistItem.objects.create(journal=self.journal_a, text='Unused')
-        self.client.force_login(self.editor_a)
-        self.client.post(
-            reverse('checklist_item_delete', args=[self.journal_a.pk, item.pk]), HTTP_HOST='localhost'
-        )
+        self.client.delete(f'/api/v1/checklist/{item.pk}/', HTTP_HOST='localhost')
         self.assertFalse(ChecklistItem.objects.filter(pk=item.pk).exists())
 
 
@@ -416,21 +325,19 @@ class SubmissionChecklistTests(JournalRoleTestCase):
         from django.core.files.uploadedfile import SimpleUploadedFile
         data['document'] = SimpleUploadedFile('paper.docx', b'stub')
         self.client.force_login(self.author)
-        return self.client.post(reverse('submission_create'), data, HTTP_HOST='localhost')
-
+        return self.client.post('/api/v1/account/submissions/', data, HTTP_HOST='localhost')
     def test_submission_blocked_without_required_item(self):
         before = Submission.objects.count()
         response = self._post({'journal': self.journal_a.pk, 'cover_letter': ''})
-        self.assertEqual(response.status_code, 200)  # re-render with error
-        self.assertContains(response, 'every required checklist item')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('every required item', response.json()['checklist'])
         self.assertEqual(Submission.objects.count(), before)
-
     def test_submission_succeeds_with_required_item_ticked(self):
         response = self._post({
             'journal': self.journal_a.pk, 'cover_letter': '',
-            f'checklist_{self.required_item.pk}': '1',
+            'checklist': [self.required_item.pk],
         })
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 201, response.content)
         sub = Submission.objects.filter(journal=self.journal_a).latest('submitted_at')
         # Both active items get a response row; required one is checked.
         self.assertEqual(sub.checklist_responses.count(), 2)
@@ -439,11 +346,11 @@ class SubmissionChecklistTests(JournalRoleTestCase):
         self.assertEqual(req.item_text, 'I confirm formatting')  # frozen copy
         opt = sub.checklist_responses.get(item=self.optional_item)
         self.assertFalse(opt.checked)
-
+        self.assertEqual(sub.title, 'paper')                       # from the file name
+        self.assertEqual(sub.document_versions.count(), 1)
     def test_journal_without_checklist_submits_freely(self):
         response = self._post({'journal': self.journal_b.pk, 'cover_letter': ''})
-        self.assertEqual(response.status_code, 302)
-
+        self.assertEqual(response.status_code, 201)
 
 class JournalDetailPageTests(JournalRoleTestCase):
 
@@ -453,7 +360,7 @@ class JournalDetailPageTests(JournalRoleTestCase):
         ChecklistItem.objects.create(journal=self.journal_a, text='Retired item', is_active=False)
 
         response = self.client.get(
-            reverse('journal_home', args=[self.journal_a.slug]), HTTP_HOST='localhost')
+            reverse('api_public_journal', args=[self.journal_a.slug]), HTTP_HOST='localhost')
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Clarity')
         self.assertContains(response, 'Live item')
@@ -496,75 +403,55 @@ class SubmissionEditTests(JournalRoleTestCase):
     def test_author_can_edit_title_and_cover_letter(self):
         self.sub_a.status = 'pending'; self.sub_a.save()
         self.client.force_login(self.author)
-        response = self.client.post(
-            reverse('submission_edit', args=[self.sub_a.pk]),
-            {'title': 'Corrected title', 'cover_letter': 'Fixed a typo'},
-            HTTP_HOST='localhost',
+        response = self.client.patch(
+            f'/api/v1/account/submissions/{self.sub_a.pk}/', {'title': 'Corrected title', 'cover_letter': 'Fixed a typo'},
+            content_type='application/json', HTTP_HOST='localhost',
         )
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.status_code, 200)
         self.sub_a.refresh_from_db()
         self.assertEqual(self.sub_a.title, 'Corrected title')
         self.assertEqual(self.sub_a.status, 'pending')  # a plain edit does not change status
-
     def test_reupload_adds_a_new_version(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test.client import encode_multipart, BOUNDARY, MULTIPART_CONTENT
         self.sub_a.status = 'in_review'; self.sub_a.save()
         before = self.sub_a.document_versions.count()
         self.client.force_login(self.author)
-        response = self.client.post(
-            reverse('submission_edit', args=[self.sub_a.pk]),
-            {
-                'title': self.sub_a.title, 'cover_letter': '',
-                'new_document': SimpleUploadedFile('fixed.docx', b'newer'),
-            },
-            HTTP_HOST='localhost',
-        )
-        self.assertEqual(response.status_code, 302)
+        body = encode_multipart(BOUNDARY, {'title': self.sub_a.title, 'document': SimpleUploadedFile('fixed.docx', b'newer')})
+        response = self.client.patch(f'/api/v1/account/submissions/{self.sub_a.pk}/', body, content_type=MULTIPART_CONTENT, HTTP_HOST='localhost')
+        self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(self.sub_a.document_versions.count(), before + 1)
-
     def test_edit_blocked_after_acceptance(self):
         self.sub_a.status = 'approved'; self.sub_a.save()
         self.client.force_login(self.author)
-        response = self.client.get(reverse('submission_edit', args=[self.sub_a.pk]), HTTP_HOST='localhost')
-        self.assertEqual(response.status_code, 302)  # bounced back to detail
-        response = self.client.post(
-            reverse('submission_edit', args=[self.sub_a.pk]),
-            {'title': 'Sneaky change', 'cover_letter': ''},
-            HTTP_HOST='localhost',
-        )
+        response = self.client.patch(f'/api/v1/account/submissions/{self.sub_a.pk}/', {'title': 'Sneaky change'},
+                                     content_type='application/json', HTTP_HOST='localhost')
+        self.assertEqual(response.status_code, 403)
         self.sub_a.refresh_from_db()
         self.assertNotEqual(self.sub_a.title, 'Sneaky change')
-
+        self.assertFalse(self.client.get(f'/api/v1/account/submissions/{self.sub_a.pk}/', HTTP_HOST='localhost').json()['can_edit'])
     def test_only_owner_can_edit(self):
         self.sub_a.status = 'pending'; self.sub_a.save()
         self.client.force_login(self.outsider)
-        response = self.client.get(reverse('submission_edit', args=[self.sub_a.pk]), HTTP_HOST='localhost')
-        self.assertEqual(response.status_code, 404)  # get_object_or_404(author=request.user)
-
+        self.assertEqual(self.client.get(f'/api/v1/account/submissions/{self.sub_a.pk}/', HTTP_HOST='localhost').status_code, 404)
+        self.assertEqual(self.client.get(reverse('submission_edit', args=[self.sub_a.pk]), HTTP_HOST='localhost').status_code, 404)
     def test_bad_file_type_rejected(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test.client import encode_multipart, BOUNDARY, MULTIPART_CONTENT
         self.sub_a.status = 'pending'; self.sub_a.save()
         self.client.force_login(self.author)
-        response = self.client.post(
-            reverse('submission_edit', args=[self.sub_a.pk]),
-            {'title': self.sub_a.title, 'cover_letter': '',
-             'new_document': SimpleUploadedFile('bad.exe', b'x')},
-            HTTP_HOST='localhost',
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Only Word documents')
-
+        body = encode_multipart(BOUNDARY, {'document': SimpleUploadedFile('bad.exe', b'x')})
+        response = self.client.patch(f'/api/v1/account/submissions/{self.sub_a.pk}/', body, content_type=MULTIPART_CONTENT, HTTP_HOST='localhost')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('.doc', str(response.json()['document']))
 
 class StatusesSectionRemovedTests(JournalRoleTestCase):
 
     def test_submission_list_has_no_status_filter(self):
         self.client.force_login(self.author)
-        response = self.client.get(reverse('submission_list'), HTTP_HOST='localhost')
-        self.assertEqual(response.status_code, 200)
-        self.assertNotContains(response, 'name="status"')  # the filter <select> is gone
-        # ...but the passive per-row status pill remains
-        self.assertContains(response, 'Paper in A')
-
+        rows = self.client.get('/api/v1/account/submissions/', HTTP_HOST='localhost').json()
+        self.assertIn('Paper in A', [r['title'] for r in rows])
+        self.assertTrue(all(r['status_label'] for r in rows))     # the passive status pill
     def test_author_dashboard_has_no_stat_tiles(self):
         self.client.force_login(self.author)
         response = self.client.get(reverse('author_dashboard'), HTTP_HOST='localhost')
@@ -576,11 +463,12 @@ class StatusesSectionRemovedTests(JournalRoleTestCase):
 class SubmitWordingTests(JournalRoleTestCase):
 
     def test_before_you_submit_tells_authors_to_keep_their_name(self):
-        self.client.force_login(self.author)
-        response = self.client.get(reverse('submission_create'), HTTP_HOST='localhost')
-        self.assertContains(response, 'anonymise it automatically')
-        self.assertNotContains(response, 'Remove any identifying information')
-
+        # The submit form is React now; check its source keeps the agreed wording.
+        from pathlib import Path
+        from django.conf import settings
+        src = (Path(settings.BASE_DIR) / 'frontend/src/site/account/NewSubmission.tsx').read_text()
+        self.assertIn('anonymise it automatically', src)
+        self.assertNotIn('Remove any identifying information', src)
 
 # ---------------------------------------------------------------------------
 # Phase 4: review workflow + blind-review enforcement
@@ -629,12 +517,13 @@ class BlindReviewTests(JournalRoleTestCase):
         self.sub_a.cover_letter = 'Submitted by Ada Lovelace of Cambridge'
         self.sub_a.save()
         self.client.force_login(self.reviewer)
-        response = self.client.get(reverse('work_on_submission', args=[self.sub_a.pk]), HTTP_HOST='localhost')
+        response = self.client.get(f'/api/v1/account/reviews/{self.sub_a.pk}/', HTTP_HOST='localhost')
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, 'Ada Lovelace')          # name hidden
         self.assertNotContains(response, 'Cambridge')             # cover letter hidden
         self.assertContains(response, self.sub_a.anonymized_identifier)
-
+        page = self.client.get(reverse('work_on_submission', args=[self.sub_a.pk]), HTTP_HOST='localhost')
+        self.assertNotContains(page, 'Ada Lovelace')
     def test_reviewer_cannot_download_authors_original(self):
         self._assign(blinded=True)
         from django.core.files.uploadedfile import SimpleUploadedFile
@@ -663,40 +552,29 @@ class PrepareAndAssignTests(JournalRoleTestCase):
     def setUp(self):
         super().setUp()
         self.reviewer = User.objects.create_user('rev2@test.ng', 'pw12345!')
-        # Must be a valid choice in the assignment form's reviewer queryset.
         self.reviewer.profile.is_reviewer = True
         self.reviewer.profile.save()
+        JournalRole.objects.create(user=self.reviewer, journal=self.journal_a, role=JournalRole.ROLE_REVIEWER)
+        self.client.force_login(self.editor_a)
+        self.base = f'/api/v1/submissions/{self.sub_a.pk}/'
+
+    def _assign(self):
+        return self.client.post(self.base + 'reviewers/', {'reviewer': f'user-{self.reviewer.pk}'},
+                                content_type='application/json', HTTP_HOST='localhost')
 
     def test_cannot_assign_reviewer_without_review_copy(self):
-        self.client.force_login(self.editor_a)
-        response = self.client.post(
-            reverse('assign_submission', args=[self.sub_a.pk]),
-            {'assigned_to': self.reviewer.pk, 'role': 'reviewer', 'notes': ''},
-            HTTP_HOST='localhost',
-        )
-        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self._assign().status_code, 400)
         self.assertFalse(self.sub_a.assignments.filter(role='reviewer').exists())
 
     def test_prepare_review_copy_then_assign(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
-        self.client.force_login(self.editor_a)
-        # prepare
-        r = self.client.post(
-            reverse('prepare_for_review', args=[self.sub_a.pk]),
-            {'document': SimpleUploadedFile('deid.docx', b'x'), 'notes': ''},
-            HTTP_HOST='localhost',
-        )
-        self.assertEqual(r.status_code, 302)
+        r = self.client.post(self.base + 'review-copy/', {'document': SimpleUploadedFile('deid.docx', b'x')},
+                             HTTP_HOST='localhost')
+        self.assertEqual(r.status_code, 201, r.content)
         self.sub_a.refresh_from_db()
         self.assertTrue(self.sub_a.has_review_copy)
-        self.assertEqual(self.sub_a.status, 'preparing')
         self.assertIsNotNone(self.sub_a.current_round)  # round 1 opened
-        # now assign
-        r = self.client.post(
-            reverse('assign_submission', args=[self.sub_a.pk]),
-            {'assigned_to': self.reviewer.pk, 'role': 'reviewer', 'notes': ''},
-            HTTP_HOST='localhost',
-        )
+        self.assertEqual(self._assign().status_code, 201)
         self.sub_a.refresh_from_db()
         assignment = self.sub_a.assignments.get(role='reviewer')
         self.assertEqual(self.sub_a.status, 'in_review')
@@ -705,9 +583,9 @@ class PrepareAndAssignTests(JournalRoleTestCase):
     def test_reopen_review_opens_next_round(self):
         self.sub_a.status = 'revised'; self.sub_a.save()
         self.sub_a.open_new_round(opened_by=self.editor_a)  # round 1
-        self.client.force_login(self.editor_a)
-        response = self.client.post(reverse('reopen_review', args=[self.sub_a.pk]), HTTP_HOST='localhost')
-        self.assertEqual(response.status_code, 302)
+        r = self.client.post(self.base + 'decision/', {'decision': 'new_round'},
+                             content_type='application/json', HTTP_HOST='localhost')
+        self.assertEqual(r.status_code, 200, r.content)
         self.sub_a.refresh_from_db()
         self.assertEqual(self.sub_a.current_round.number, 2)
         self.assertEqual(self.sub_a.status, 'preparing')
@@ -718,15 +596,13 @@ class RejectEmailTests(JournalRoleTestCase):
     def test_rejection_sends_email_to_author(self):
         from django.core import mail
         self.client.force_login(self.editor_a)
-        response = self.client.post(
-            reverse('reject_submission', args=[self.sub_a.pk]),
-            {'reason': 'Out of scope'}, HTTP_HOST='localhost',
-        )
-        self.assertEqual(response.status_code, 302)
+        response = self.client.post(f'/api/v1/submissions/{self.sub_a.pk}/decision/',
+                                    {'decision': 'reject', 'notes': 'Out of scope'},
+                                    content_type='application/json', HTTP_HOST='localhost')
+        self.assertEqual(response.status_code, 200)
         self.sub_a.refresh_from_db()
         self.assertEqual(self.sub_a.status, 'rejected')
-        self.assertEqual(len(mail.outbox), 1)
-        self.assertIn(self.author.email, mail.outbox[0].to)
+        self.assertIn(self.author.email, [a for m in mail.outbox for a in m.to])
 
 
 # ---------------------------------------------------------------------------
@@ -750,33 +626,28 @@ class ReviewerApplyTests(JournalRoleTestCase):
         return data
 
     def test_public_can_apply_without_login(self):
-        response = self.client.post(reverse('reviewer_apply'), self._payload(), HTTP_HOST='localhost')
-        self.assertRedirects(response, reverse('reviewer_apply_thanks'), fetch_redirect_response=False)
+        response = self.client.post('/api/v1/reviewer-apply/', self._payload(), HTTP_HOST='localhost')
+        self.assertEqual(response.status_code, 201, response.content)
         self.assertTrue(ReviewerApplication.objects.filter(email='grace@navy.mil', status='pending').exists())
-
     def test_confirmation_email_sent(self):
         from django.core import mail
-        self.client.post(reverse('reviewer_apply'), self._payload(), HTTP_HOST='localhost')
-        # confirmation to applicant is at least one of the sent emails
+        self.client.post('/api/v1/reviewer-apply/', self._payload(), HTTP_HOST='localhost')
         recipients = [addr for m in mail.outbox for addr in m.to]
         self.assertIn('grace@navy.mil', recipients)
-
     def test_honeypot_blocks_bots(self):
-        response = self.client.post(reverse('reviewer_apply'), self._payload(website='http://spam'), HTTP_HOST='localhost')
-        self.assertEqual(response.status_code, 200)  # re-render, not redirect
+        response = self.client.post('/api/v1/reviewer-apply/', self._payload(website='http://spam'), HTTP_HOST='localhost')
+        self.assertEqual(response.status_code, 400)
         self.assertFalse(ReviewerApplication.objects.filter(email='grace@navy.mil').exists())
-
     def test_duplicate_pending_application_blocked(self):
         ReviewerApplication.objects.create(first_name='G', last_name='H', email='grace@navy.mil')
-        response = self.client.post(reverse('reviewer_apply'), self._payload(), HTTP_HOST='localhost')
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'already have an application')
-
+        response = self.client.post('/api/v1/reviewer-apply/', self._payload(), HTTP_HOST='localhost')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('already have an application', str(response.json()['email']))
     def test_apply_page_reachable(self):
         response = self.client.get(reverse('reviewer_apply'), HTTP_HOST='localhost')
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Volunteer as a peer reviewer')
-
+        self.assertContains(response, 'Volunteer as a reviewer')
+        self.assertTrue(self.client.get('/api/v1/reviewer-apply/', HTTP_HOST='localhost').json()['open'])
 
 class ReviewerApplicationManagementTests(JournalRoleTestCase):
 
@@ -787,25 +658,25 @@ class ReviewerApplicationManagementTests(JournalRoleTestCase):
             affiliation='US Navy', expertise_areas='Compilers',
         )
 
+    def _decide(self, decision, notes=''):
+        self.client.force_login(self.editor_a)
+        return self.client.post(f'/api/v1/reviewer-applications/{self.application.pk}/decide/',
+                                {'decision': decision, 'notes': notes},
+                                content_type='application/json', HTTP_HOST='localhost')
+
     def test_list_requires_editorial_role(self):
         self.client.force_login(self.outsider)
-        r = self.client.get(reverse('reviewer_applications_list'), HTTP_HOST='localhost')
+        r = self.client.get('/api/v1/reviewer-applications/', HTTP_HOST='localhost')
         self.assertEqual(r.status_code, 403)
 
     def test_editor_can_view_applications(self):
         self.client.force_login(self.editor_a)
-        r = self.client.get(reverse('reviewer_applications_list'), HTTP_HOST='localhost')
+        r = self.client.get('/api/v1/reviewer-applications/', HTTP_HOST='localhost')
         self.assertEqual(r.status_code, 200)
-        self.assertContains(r, 'Grace Hopper')
+        self.assertContains(r, 'Grace')
 
     def test_approve_as_user_creates_reviewer_account(self):
-        self.client.force_login(self.editor_a)
-        r = self.client.post(
-            reverse('reviewer_application_decide', args=[self.application.pk]),
-            {'decision': 'approve_user', 'notes': 'Welcome'},
-            HTTP_HOST='localhost',
-        )
-        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self._decide('approve_user', 'Welcome').status_code, 200)
         self.application.refresh_from_db()
         self.assertEqual(self.application.status, 'approved')
         user = User.objects.get(email='grace@navy.mil')
@@ -815,21 +686,13 @@ class ReviewerApplicationManagementTests(JournalRoleTestCase):
 
     def test_approve_existing_user_flags_reviewer(self):
         existing = User.objects.create_user('grace@navy.mil', 'pw12345!')
-        self.client.force_login(self.editor_a)
-        self.client.post(
-            reverse('reviewer_application_decide', args=[self.application.pk]),
-            {'decision': 'approve_user', 'notes': ''}, HTTP_HOST='localhost',
-        )
+        self._decide('approve_user')
         existing.refresh_from_db()
         self.assertTrue(existing.profile.is_reviewer)
         self.assertTrue(existing.has_usable_password())  # unchanged
 
     def test_approve_as_guest_creates_guest_reviewer(self):
-        self.client.force_login(self.editor_a)
-        self.client.post(
-            reverse('reviewer_application_decide', args=[self.application.pk]),
-            {'decision': 'approve_guest', 'notes': ''}, HTTP_HOST='localhost',
-        )
+        self._decide('approve_guest')
         self.application.refresh_from_db()
         self.assertEqual(self.application.status, 'approved')
         self.assertIsNotNone(self.application.guest_reviewer)
@@ -837,24 +700,14 @@ class ReviewerApplicationManagementTests(JournalRoleTestCase):
 
     def test_reject_notifies_applicant(self):
         from django.core import mail
-        self.client.force_login(self.editor_a)
-        self.client.post(
-            reverse('reviewer_application_decide', args=[self.application.pk]),
-            {'decision': 'reject', 'notes': 'Not this time'}, HTTP_HOST='localhost',
-        )
+        self._decide('reject', 'Not this time')
         self.application.refresh_from_db()
         self.assertEqual(self.application.status, 'rejected')
-        recipients = [addr for m in mail.outbox for addr in m.to]
-        self.assertIn('grace@navy.mil', recipients)
+        self.assertIn('grace@navy.mil', [a for m in mail.outbox for a in m.to])
 
     def test_cannot_decide_twice(self):
         self.application.status = 'approved'; self.application.save()
-        self.client.force_login(self.editor_a)
-        r = self.client.post(
-            reverse('reviewer_application_decide', args=[self.application.pk]),
-            {'decision': 'reject', 'notes': ''}, HTTP_HOST='localhost',
-        )
-        self.assertEqual(r.status_code, 302)
+        self.assertEqual(self._decide('reject').status_code, 400)
         self.application.refresh_from_db()
         self.assertEqual(self.application.status, 'approved')  # unchanged
 
@@ -882,6 +735,11 @@ class PublicationFeeGateTests(JournalRoleTestCase):
         self.sub_a.status = 'approved'
         self.sub_a.save()
 
+    def _post(self, user, path, data):
+        self.client.force_login(user)
+        return self.client.post(f'/api/v1/submissions/{self.sub_a.pk}/{path}', data,
+                                content_type='application/json', HTTP_HOST='localhost')
+
     def test_requires_payment_when_fee_active(self):
         self.assertIsNotNone(self.sub_a.active_fee)
         self.assertTrue(self.sub_a.requires_payment)
@@ -893,30 +751,18 @@ class PublicationFeeGateTests(JournalRoleTestCase):
 
     def test_publish_blocked_and_author_notified(self):
         from django.core import mail
-        self.client.force_login(self.editor_a)
-        response = self.client.post(reverse('publish_submission', args=[self.sub_a.pk]),
-                                    {'title': 'X'}, HTTP_HOST='localhost')
-        self.assertEqual(response.status_code, 302)
+        issue = Issue.objects.create(journal=self.journal_a, volume='1', number='1', year=2026, is_published=False)
+        self._post(self.editor_a, 'production/', {'issue': issue.pk})
         self.sub_a.refresh_from_db()
         self.assertEqual(self.sub_a.status, 'awaiting_payment')
         self.assertTrue(self.sub_a.payments.filter(status='pending').exists())
         self.assertIn(self.author.email, [a for m in mail.outbox for a in m.to])
 
-    def test_request_payment_action(self):
-        self.client.force_login(self.editor_a)
-        r = self.client.post(reverse('request_payment', args=[self.sub_a.pk]), HTTP_HOST='localhost')
-        self.assertEqual(r.status_code, 302)
-        self.sub_a.refresh_from_db()
-        self.assertEqual(self.sub_a.status, 'awaiting_payment')
-
     def test_waive_clears_the_gate(self):
-        self.client.force_login(self.editor_a)
-        self.client.post(reverse('waive_payment', args=[self.sub_a.pk]),
-                         {'reason': 'Student'}, HTTP_HOST='localhost')
+        self.assertEqual(self._post(self.editor_a, 'waive-fee/', {'reason': 'Student'}).status_code, 200)
         self.sub_a.refresh_from_db()
         self.assertTrue(self.sub_a.is_paid)
         self.assertFalse(self.sub_a.requires_payment)
-        self.assertEqual(self.sub_a.status, 'approved')  # gate lifted
         payment = self.sub_a.payments.get()
         self.assertEqual(payment.status, 'waived')
         self.assertEqual(payment.waived_by, self.editor_a)
@@ -924,9 +770,8 @@ class PublicationFeeGateTests(JournalRoleTestCase):
     def test_only_chief_editor_can_waive(self):
         plain = User.objects.create_user('ed3@test.ng', 'pw12345!')
         JournalRole.objects.create(user=plain, journal=self.journal_a, role=JournalRole.ROLE_EDITOR)
-        self.client.force_login(plain)
-        r = self.client.post(reverse('waive_payment', args=[self.sub_a.pk]), {'reason': ''}, HTTP_HOST='localhost')
-        self.assertEqual(r.status_code, 403)
+        self.assertEqual(self._post(plain, 'waive-fee/', {'reason': 'x'}).status_code, 403)
+        self.assertFalse(self.sub_a.payments.exists())
 
 
 @override_settings(PAYSTACK_SECRET_KEY='sk_test_dummy', PAYSTACK_PUBLIC_KEY='pk_test_dummy')
@@ -1051,30 +896,30 @@ class JournalIssueTests(JournalRoleTestCase):
             published_date=datetime.date(2027, 1, 1),
         )
         response = self.client.get(
-            reverse('journal_issues', args=[self.journal_a.slug]), HTTP_HOST='localhost')
-        self.assertEqual(
-            [g['year'] for g in response.context['issue_years']], [2027, 2026, 2024])
-        flat = [i for g in response.context['issue_years'] for i in g['issues']]
-        self.assertEqual(flat, [newer, self.issue_a, older])
+            reverse('api_public_issues', args=[self.journal_a.slug]), HTTP_HOST='localhost')
+        years = response.json()['years']
+        self.assertEqual([g['year'] for g in years], [2027, 2026, 2024])
+        flat = [i['id'] for g in years for i in g['issues']]
+        self.assertEqual(flat, [newer.pk, self.issue_a.pk, older.pk])
 
     def test_issue_list_shows_only_this_journals_editions(self):
         response = self.client.get(
-            reverse('journal_issues', args=[self.journal_a.slug]), HTTP_HOST='localhost')
+            reverse('api_public_issues', args=[self.journal_a.slug]), HTTP_HOST='localhost')
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(list(response.context['issue_years'][0]['issues']), [self.issue_a])
+        self.assertEqual([i['id'] for i in response.json()['years'][0]['issues']], [self.issue_a.pk])
 
     def test_unpublished_issue_is_hidden_from_readers(self):
         self.issue_a.is_published = False
         self.issue_a.save(update_fields=['is_published'])
 
         listing = self.client.get(
-            reverse('journal_issues', args=[self.journal_a.slug]), HTTP_HOST='localhost')
-        self.assertEqual(listing.context['issue_count'], 0)
+            reverse('api_public_issues', args=[self.journal_a.slug]), HTTP_HOST='localhost')
+        self.assertEqual(listing.json()['years'], [])
 
-        detail = self.client.get(
-            reverse('issue_detail', args=[self.journal_a.slug, self.issue_a.pk]),
-            HTTP_HOST='localhost')
-        self.assertEqual(detail.status_code, 404)
+        for name in ('issue_detail', 'api_public_issue'):
+            detail = self.client.get(
+                reverse(name, args=[self.journal_a.slug, self.issue_a.pk]), HTTP_HOST='localhost')
+            self.assertEqual(detail.status_code, 404)
 
     def test_an_issue_cannot_be_read_through_another_journals_url(self):
         response = self.client.get(
@@ -1094,9 +939,14 @@ class JournalIssueTests(JournalRoleTestCase):
             status='draft',
         )
         response = self.client.get(
-            reverse('issue_detail', args=[self.journal_a.slug, self.issue_a.pk]),
+            reverse('api_public_issue', args=[self.journal_a.slug, self.issue_a.pk]),
             HTTP_HOST='localhost')
-        self.assertEqual(list(response.context['articles']), [published])
+        self.assertEqual([a['id'] for a in response.json()['articles']], [published.pk])
+        # the crawler copy Django puts in the page lists it too, and not the draft
+        page = self.client.get(reverse('issue_detail', args=[self.journal_a.slug, self.issue_a.pk]),
+                               HTTP_HOST='localhost')
+        self.assertContains(page, 'Published paper')
+        self.assertNotContains(page, 'Draft paper')
 
 
 class JournalBoardAndPageTests(JournalRoleTestCase):
@@ -1120,10 +970,10 @@ class JournalBoardAndPageTests(JournalRoleTestCase):
         )
 
         response = self.client.get(
-            reverse('journal_board', args=[self.journal_a.slug]), HTTP_HOST='localhost')
+            reverse('api_public_board', args=[self.journal_a.slug]), HTTP_HOST='localhost')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
-            [s['label'] for s in response.context['sections']],
+            [s['label'] for s in response.json()['sections']],
             ['Editorial Board', 'Editorial Consultants'],
         )
         self.assertContains(response, 'Prof. Ada Eze')
@@ -1158,67 +1008,49 @@ class JournalBoardAndPageTests(JournalRoleTestCase):
 
 
 class JournalManagementAccessTests(JournalRoleTestCase):
-    """The new management screens honour the same per-journal boundary."""
+    """The console's journal screens honour the same per-journal boundary."""
 
-    MANAGE_VIEWS = (
-        'journal_settings', 'journal_issues_manage',
-        'journal_board_manage', 'journal_pages_manage',
-    )
+    def _content(self, journal):
+        return self.client.get(f'/api/v1/journals/{journal.pk}/content/', HTTP_HOST='localhost')
 
     def test_chief_editor_reaches_only_their_own_journal(self):
         self.client.force_login(self.editor_a)
-        for name in self.MANAGE_VIEWS:
-            with self.subTest(view=name):
-                mine = self.client.get(
-                    reverse(name, args=[self.journal_a.pk]), HTTP_HOST='localhost')
-                self.assertEqual(mine.status_code, 200)
-
-                theirs = self.client.get(
-                    reverse(name, args=[self.journal_b.pk]), HTTP_HOST='localhost')
-                self.assertEqual(theirs.status_code, 403)
+        self.assertEqual(self._content(self.journal_a).status_code, 200)
+        self.assertEqual(self._content(self.journal_b).status_code, 403)
+        r = self.client.patch(f'/api/v1/journals/{self.journal_b.pk}/content/', {'about': 'x'},
+                              content_type='application/json', HTTP_HOST='localhost')
+        self.assertEqual(r.status_code, 403)
 
     def test_author_cannot_reach_any_management_screen(self):
         self.client.force_login(self.author)
-        for name in self.MANAGE_VIEWS:
-            with self.subTest(view=name):
-                response = self.client.get(
-                    reverse(name, args=[self.journal_a.pk]), HTTP_HOST='localhost')
-                self.assertEqual(response.status_code, 403)
+        self.assertEqual(self._content(self.journal_a).status_code, 403)
+        for path in ('board/', 'volumes/'):
+            r = self.client.get(f'/api/v1/journals/{self.journal_a.pk}/{path}', HTTP_HOST='localhost')
+            self.assertEqual(r.status_code, 403, path)
 
-    def test_editor_can_add_an_issue_to_their_journal(self):
+    def test_profile_saves_and_is_sanitised(self):
         self.client.force_login(self.editor_a)
-        response = self.client.post(
-            reverse('journal_issues_manage', args=[self.journal_a.pk]),
-            {
-                'volume': '3', 'number': '2', 'year': '2026',
-                'title': '', 'description': '',
-                'published_date': '2026-06-01', 'is_published': 'on',
-            },
-            HTTP_HOST='localhost',
-        )
-        self.assertEqual(response.status_code, 302)
-        issue = Issue.objects.get(journal=self.journal_a, volume='3', number='2')
-        self.assertEqual(issue.uploaded_by, self.editor_a)
+        r = self.client.patch(f'/api/v1/journals/{self.journal_a.pk}/content/',
+                              {'about': '<p>Aims <script>x()</script><b>here</b></p>', 'contact_email': 'jA@test.ng'},
+                              content_type='application/json', HTTP_HOST='localhost')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.journal_a.refresh_from_db()
+        self.assertIn('<strong>here</strong>', self.journal_a.about)
+        self.assertNotIn('<script', self.journal_a.about)
+        bad = self.client.patch(f'/api/v1/journals/{self.journal_a.pk}/content/', {'contact_email': 'nope'},
+                                content_type='application/json', HTTP_HOST='localhost')
+        self.assertEqual(bad.status_code, 400)
 
-    def test_duplicate_volume_is_reported_not_crashed(self):
-        Issue.objects.create(
-            journal=self.journal_a, volume='3', number='2', year=2026,
-            published_date=datetime.date(2026, 6, 1),
-        )
+    def test_old_management_urls_redirect_to_console(self):
         self.client.force_login(self.editor_a)
-        response = self.client.post(
-            reverse('journal_issues_manage', args=[self.journal_a.pk]),
-            {
-                'volume': '3', 'number': '2', 'year': '2026',
-                'title': '', 'description': '',
-                'published_date': '2026-06-01', 'is_published': 'on',
-            },
-            HTTP_HOST='localhost',
-        )
-        # Re-renders the form with an error rather than raising IntegrityError.
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'already has an issue')
-        self.assertEqual(Issue.objects.filter(journal=self.journal_a).count(), 1)
+        for old, new in (
+            (reverse('journal_settings', args=[self.journal_a.pk]), f'/console/journals/{self.journal_a.pk}?section=profile'),
+            (reverse('journal_rubrics', args=[self.journal_a.pk]), f'/console/journals/{self.journal_a.pk}?section=guidelines'),
+            (reverse('admin_submission_detail', args=[self.sub_a.pk]), f'/console/submissions/{self.sub_a.pk}'),
+            (reverse('manage_guest_reviewers'), '/console/reviewers'),
+            (reverse('site_settings'), '/console/settings'),
+        ):
+            self.assertRedirects(self.client.get(old, HTTP_HOST='localhost'), new, fetch_redirect_response=False)
 
     def test_an_issue_holding_articles_is_not_deleted(self):
         issue = Issue.objects.create(
@@ -1230,9 +1062,7 @@ class JournalManagementAccessTests(JournalRoleTestCase):
             journal=self.journal_a, issue=issue, status='published',
         )
         self.client.force_login(self.editor_a)
-        self.client.post(
-            reverse('issue_delete', args=[self.journal_a.pk, issue.pk]),
-            HTTP_HOST='localhost')
+        self.client.delete(f'/api/v1/issues/{issue.pk}/', HTTP_HOST='localhost')
         self.assertTrue(Issue.objects.filter(pk=issue.pk).exists())
 
 

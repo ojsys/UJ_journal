@@ -1,0 +1,49 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% if meta %}
+  <title>{{ meta.title }}</title>
+  {% if meta.description %}<meta name="description" content="{{ meta.description }}">{% endif %}
+  {% if meta.noindex %}<meta name="robots" content="noindex">{% endif %}
+  <link rel="canonical" href="{{ meta.canonical }}">
+  <meta property="og:site_name" content="{{ meta.site_name }}">
+  <meta property="og:title" content="{{ meta.title }}">
+  <meta property="og:type" content="{{ meta.og_type }}">
+  <meta property="og:url" content="{{ meta.canonical }}">
+  {% if meta.description %}<meta property="og:description" content="{{ meta.description }}">{% endif %}
+  {% if meta.image %}<meta property="og:image" content="{{ meta.image }}">{% endif %}
+  <meta name="twitter:card" content="summary">
+  {% else %}
+  <title>{{ site_settings.site_title|default:"Jos eJournals" }}</title>
+  <meta name="robots" content="noindex">
+  {% endif %}
+  {% if citation %}{% include "spa/_citation_meta.html" with c=citation %}{% endif %}
+  {% if site_settings.favicon %}<link rel="icon" href="{{ site_settings.favicon.url }}">{% endif %}
+  {% if vite_dev_server %}
+  <script type="module">
+    import RefreshRuntime from "{{ vite_dev_server }}/@react-refresh"
+    RefreshRuntime.injectIntoGlobalHook(window)
+    window.$RefreshReg$ = () => {}
+    window.$RefreshSig$ = () => (type) => type
+    window.__vite_plugin_react_preamble_installed__ = true
+  </script>
+  <script type="module" src="{{ vite_dev_server }}/@vite/client"></script>
+  <script type="module" src="{{ vite_dev_server }}/src/{% if entry == 'site' %}site/{% endif %}main.tsx"></script>
+  {% else %}
+  {# The rich-text editor engine; scripts load it only when a page shows an editor. #}
+  <meta name="jos-editor" content="{% static 'app/editor.js' %}">
+  {% endif %}
+  {% if vite_dev_server %}{% elif entry == 'site' %}
+  <link rel="stylesheet" href="{% static 'app/site.css' %}">
+  <script type="module" src="{% static 'app/site.js' %}"></script>
+  {% else %}
+  <link rel="stylesheet" href="{% static 'app/app.css' %}">
+  <script type="module" src="{% static 'app/app.js' %}"></script>
+  {% endif %}
+</head>
+<body>
+  <div id="root">{{ fallback|safe }}</div>
+</body>
+</html>

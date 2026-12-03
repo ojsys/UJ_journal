@@ -16,23 +16,24 @@ def get_from_email():
       already includes a display name, only the address part is used, so the
       result is never double-wrapped. This address must be a sender **verified**
       with your SMTP provider (e.g. Brevo) — only the display name is cosmetic.
-    - The display name is the configured site title (``SiteSettings.site_title``),
-      falling back to ``settings.DEFAULT_FROM_NAME`` and then ``"UniJos Journals"``.
+    - The display name is the sender name from Site settings, else
+      ``settings.DEFAULT_FROM_NAME``, else the site title, else ``"UniJos Journals"``.
     """
     _, address = parseaddr(str(settings.DEFAULT_FROM_EMAIL))
     address = address or str(settings.DEFAULT_FROM_EMAIL)
 
-    display_name = getattr(settings, 'DEFAULT_FROM_NAME', '') or ''
-    if not display_name:
-        try:
-            from .models import SiteSettings
-            site = SiteSettings.objects.first()
-            if site and site.site_title:
-                display_name = site.site_title
-        except Exception:
-            # DB not ready / table missing — fall back to a static name.
-            display_name = ''
-    display_name = display_name or 'UniJos Journals'
+    site = None
+    try:
+        from .models import SiteSettings
+        site = SiteSettings.objects.first()
+    except Exception:
+        pass  # DB not ready / table missing — fall back to static names.
+    display_name = (
+        (site.email_sender_name if site else '')
+        or getattr(settings, 'DEFAULT_FROM_NAME', '')
+        or (site.site_title if site else '')
+        or 'UniJos Journals'
+    )
 
     return formataddr((display_name, address))
 

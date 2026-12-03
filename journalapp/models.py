@@ -1,3 +1,4 @@
+import re
 from django.db import models
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.urls import reverse
@@ -127,6 +128,16 @@ class Journal(models.Model):
     order = models.PositiveIntegerField(
         default=0, help_text="Controls the order journals appear in on the home page."
     )
+    COLOR_CHOICES = (
+        ('#1E4E79', 'Blue'),
+        ('#9A3B22', 'Terracotta'),
+        ('#1F5C4A', 'Green'),
+        ('#5B3C7A', 'Purple'),
+    )
+    color = models.CharField(
+        max_length=7, choices=COLOR_CHOICES, default='#1E4E79',
+        help_text="Accent colour used for this journal across the site and admin."
+    )
     is_active = models.BooleanField(
         default=True, help_text="Untick to hide this journal from the public site."
     )
@@ -180,9 +191,18 @@ class Issue(models.Model):
         upload_to='issues/', blank=True, null=True,
         help_text="The complete issue as a single PDF, for viewing and download."
     )
-    published_date = models.DateField()
+    published_date = models.DateField(
+        null=True, blank=True,
+        help_text="Set when the issue is published. Empty while it is a draft."
+    )
     is_published = models.BooleanField(
         default=True, help_text="Untick to keep this issue hidden while you prepare it."
+    )
+    target_date = models.DateField(
+        null=True, blank=True, help_text="Planned publication date for a draft issue."
+    )
+    planned_articles = models.PositiveIntegerField(
+        null=True, blank=True, help_text="How many articles this issue is planned to hold."
     )
     featured = models.BooleanField(default=False, help_text="Feature this issue on the home page.")
     uploaded_by = models.ForeignKey(
@@ -240,6 +260,33 @@ class EditorialBoardMember(models.Model):
         max_length=120, help_text="e.g. 'Editor-in-Chief', 'Managing Editor'."
     )
     section = models.CharField(max_length=20, choices=SECTION_CHOICES, default=SECTION_BOARD)
+
+    # The group a member is listed under on the public board page and in the
+    # admin. ``position`` stays as free text for the exact wording shown.
+    ROLE_EDITOR_IN_CHIEF = 'editor_in_chief'
+    ROLE_MANAGING_EDITOR = 'managing_editor'
+    ROLE_ASSOCIATE_EDITOR = 'associate_editor'
+    ROLE_MEMBER = 'member'
+    ROLE_CONSULTANT = 'consultant'
+    ROLE_ADVISORY = 'advisory'
+    ROLE_ASSISTANT = 'assistant'
+    BOARD_ROLE_CHOICES = (
+        (ROLE_EDITOR_IN_CHIEF, 'Editor-in-Chief'),
+        (ROLE_MANAGING_EDITOR, 'Managing Editor'),
+        (ROLE_ASSOCIATE_EDITOR, 'Associate Editors'),
+        (ROLE_MEMBER, 'Editorial Board Members'),
+        (ROLE_CONSULTANT, 'Editorial Consultants'),
+        (ROLE_ADVISORY, 'Editorial Advisory Board'),
+        (ROLE_ASSISTANT, 'Editorial Assistants'),
+    )
+    board_role = models.CharField(
+        max_length=20, choices=BOARD_ROLE_CHOICES, default=ROLE_MEMBER
+    )
+    title = models.CharField(
+        max_length=20, blank=True, help_text="Honorific, e.g. 'Prof.' or 'Dr.'"
+    )
+    country = models.CharField(max_length=80, blank=True, default='Nigeria')
+    orcid = models.CharField(max_length=19, blank=True, verbose_name="ORCID iD")
     affiliation = models.CharField(max_length=255, blank=True)
     email = models.EmailField(blank=True)
     photo = models.ImageField(upload_to='board_photos/', blank=True, null=True)
@@ -248,7 +295,7 @@ class EditorialBoardMember(models.Model):
     is_active = models.BooleanField(default=True)
 
     class Meta:
-        ordering = ['section', 'order', 'name']
+        ordering = ['order', 'name']
 
     #: Titles to skip when deriving initials. Nearly every academic board member
     #: is listed with one, and taking ``name[0]`` blindly turned a whole board
@@ -259,7 +306,12 @@ class EditorialBoardMember(models.Model):
     })
 
     def __str__(self):
-        return f"{self.name} — {self.position} ({self.journal.short_name})"
+        return f"{self.display_name} — {self.position} ({self.journal.short_name})"
+
+    @property
+    def display_name(self):
+        """Name with honorific, e.g. 'Prof. Ada Eze'."""
+        return f"{self.title} {self.name}".strip()
 
     @property
     def initials(self):
@@ -326,11 +378,20 @@ class JournalRole(models.Model):
     """
     ROLE_CHIEF_EDITOR = 'chief_editor'
     ROLE_EDITOR = 'editor'
+    ROLE_MANAGING_EDITOR = 'managing_editor'
+    ROLE_REVIEWER = 'reviewer'
 
     ROLE_CHOICES = (
-        (ROLE_CHIEF_EDITOR, 'Chief Editor'),    # full authority: content, workflow, publish
-        (ROLE_EDITOR, 'Editor'),                # assists with review; no decisions, no content
+        (ROLE_CHIEF_EDITOR, 'Editor-in-Chief'),     # full authority: content, workflow, publish
+        (ROLE_EDITOR, 'Associate editor'),          # assists with review; no decisions, no content
+        (ROLE_MANAGING_EDITOR, 'Managing editor'),  # issues, articles, production, payments
+        (ROLE_REVIEWER, 'Reviewer'),                # in the journal's pool; invited manuscripts only
     )
+
+    #: Roles that make someone part of the journal's editorial staff. Reviewer is
+    #: deliberately absent: it grants no editorial access and must never un-blind
+    #: an author.
+    EDITORIAL_ROLES = (ROLE_CHIEF_EDITOR, ROLE_EDITOR, ROLE_MANAGING_EDITOR)
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -376,7 +437,37 @@ class SiteSettings(models.Model):
     twitter_url = models.URLField(blank=True)
     instagram_url = models.URLField(blank=True)
     linkedin_url = models.URLField(blank=True)
-    
+    postal_address = models.TextField(blank=True)
+
+    # Public site
+    show_call_for_papers = models.BooleanField(
+        default=False, help_text="Show a call-for-papers banner across the public site.")
+    call_for_papers_text = models.CharField(
+        max_length=200, blank=True, default="We are accepting submissions for our next issues.")
+    maintenance_mode = models.BooleanField(
+        default=False, help_text="Show visitors a maintenance notice. Staff can still sign in.")
+
+    # Submission & review rules
+    ID_STYLE_MS = 'ms'
+    ID_STYLE_JOURNAL = 'journal'
+    ID_STYLE_CHOICES = ((ID_STYLE_MS, 'MS-2026-0014'), (ID_STYLE_JOURNAL, 'JJEL-2026-0014'))
+    manuscript_id_style = models.CharField(max_length=10, choices=ID_STYLE_CHOICES, default=ID_STYLE_MS)
+    reviewers_per_manuscript = models.PositiveSmallIntegerField(default=2)
+    review_days = models.PositiveSmallIntegerField(default=28)
+    revision_days = models.PositiveSmallIntegerField(default=30)
+    max_active_reviews = models.PositiveSmallIntegerField(default=3)
+    accept_reviewer_applications = models.BooleanField(default=True)
+
+    # Email
+    email_sender_name = models.CharField(
+        max_length=100, blank=True, help_text="Shown as the sender. Defaults to the site name.")
+
+    @classmethod
+    def load(cls):
+        """The single settings row, created with defaults if missing."""
+        obj = cls.objects.first()
+        return obj or cls.objects.create()
+
     class Meta:
         verbose_name = "Site Settings"
         verbose_name_plural = "Site Settings"
@@ -413,6 +504,12 @@ class Profile(models.Model):
     profile_picture = models.ImageField(upload_to='profile_pics', blank=True, null=True)
     is_editor = models.BooleanField(default=False)
     is_reviewer = models.BooleanField(default=False)
+    # Reviewer pool details (shown in the admin Reviewers screen).
+    affiliation = models.CharField(max_length=300, blank=True)
+    expertise_areas = models.TextField(blank=True, help_text="Areas of expertise (comma-separated)")
+    on_leave_until = models.DateField(
+        null=True, blank=True, help_text="Not available for new reviews until this date."
+    )
     
     def __str__(self):
         return f"{self.user.email}'s Profile"
@@ -597,6 +694,49 @@ class Article(models.Model):
         """Edition label for citations, e.g. 'Volume 2(1) 2026'. Blank if unassigned."""
         return self.issue.label if self.issue_id else ""
 
+class ArticleAuthor(models.Model):
+    """One author of a published article, in byline order.
+
+    ``Article.author`` is the account that submitted or entered the article; it
+    is not the byline. Co-authors usually have no account here, so the byline
+    is stored as plain records.
+    """
+    article = models.ForeignKey(Article, on_delete=models.CASCADE, related_name='authors')
+    name = models.CharField(max_length=200)
+    affiliation = models.CharField(max_length=255, blank=True)
+    email = models.EmailField(blank=True)
+    is_corresponding = models.BooleanField(default=False)
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ['order', 'pk']
+
+    def __str__(self):
+        return self.name
+
+
+class ArticleMetric(models.Model):
+    """Daily view and PDF-download counts for an article."""
+    KIND_VIEW = 'view'
+    KIND_DOWNLOAD = 'download'
+    KIND_CHOICES = ((KIND_VIEW, 'View'), (KIND_DOWNLOAD, 'Download'))
+
+    article = models.ForeignKey(Article, on_delete=models.CASCADE, related_name='metrics')
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES)
+    date = models.DateField()
+    count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        unique_together = ('article', 'kind', 'date')
+
+    @classmethod
+    def bump(cls, article, kind):
+        """Add one to today's count, safely under concurrent requests."""
+        today = timezone.localdate()
+        obj, _ = cls.objects.get_or_create(article=article, kind=kind, date=today)
+        cls.objects.filter(pk=obj.pk).update(count=models.F('count') + 1)
+
+
 class Review(models.Model):
     DECISION_CHOICES = (
         ('accept', 'Accept'),
@@ -719,13 +859,24 @@ class Submission(models.Model):
     def save(self, *args, **kwargs):
         """Generate anonymized identifier on first save"""
         if not self.anonymized_identifier:
-            year = timezone.now().year
-            # Get the count of submissions this year for incrementing
-            count = Submission.objects.filter(
-                submitted_at__year=year
-            ).count() + 1
-            self.anonymized_identifier = f"MS-{year}-{count:04d}"
+            self.anonymized_identifier = self._next_identifier()
         super().save(*args, **kwargs)
+
+    def _next_identifier(self):
+        """``MS-2026-0014`` or ``JJEL-2026-0014``, per Site settings.
+
+        Counts this year's submissions, then steps past any ID already taken
+        (a deleted submission would otherwise make the count collide).
+        """
+        year = timezone.now().year
+        style = SiteSettings.objects.values_list('manuscript_id_style', flat=True).first()
+        prefix = 'MS'
+        if style == SiteSettings.ID_STYLE_JOURNAL and self.journal_id:
+            prefix = re.sub(r'[^A-Z0-9]', '', (self.journal.abbreviation or '').upper()) or 'MS'
+        n = Submission.objects.filter(submitted_at__year=year).count() + 1
+        while Submission.objects.filter(anonymized_identifier=f"{prefix}-{year}-{n:04d}").exists():
+            n += 1
+        return f"{prefix}-{year}-{n:04d}"
 
     @property
     def is_editable_by_author(self):
@@ -746,7 +897,9 @@ class Submission(models.Model):
             return True
         if user == self.author or user.is_staff or user.is_superuser:
             return False
-        if self.journal.roles.filter(user=user).exists():
+        if self.journal.roles.filter(
+            user=user, role__in=JournalRole.EDITORIAL_ROLES
+        ).exists():
             return False
         assignment = self.assignments.filter(assigned_to=user).first()
         if assignment:
@@ -847,6 +1000,13 @@ class GuestReviewer(models.Model):
     is_active = models.BooleanField(
         default=True,
         help_text="Whether this guest reviewer can receive new assignments"
+    )
+    journals = models.ManyToManyField(
+        'Journal', blank=True, related_name='guest_reviewers',
+        help_text="Journals this person reviews for."
+    )
+    on_leave_until = models.DateField(
+        null=True, blank=True, help_text="Not available for new reviews until this date."
     )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -1065,17 +1225,32 @@ class Assignment(models.Model):
 
 class SubmissionMessage(models.Model):
     """
-    Chat messages between admin, reviewers, and editors about a submission.
+    A message in one private thread about a submission.
+
+    Every thread is between the journal's editors and *one* other party, so
+    blind review holds: the author never sees a reviewer's thread and a
+    reviewer never sees the author's or another reviewer's. ``thread`` is
+    ``author``, ``user-<id>`` / ``guest-<id>`` for a reviewer, or ``office``
+    for notes only editors can read.
     """
+    THREAD_AUTHOR = 'author'
+    THREAD_OFFICE = 'office'
+
     submission = models.ForeignKey(
         Submission,
         on_delete=models.CASCADE,
         related_name='messages'
     )
+    thread = models.CharField(max_length=30, default=THREAD_OFFICE, db_index=True)
+    from_editor = models.BooleanField(default=True)
     sender = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
-        related_name='sent_messages'
+        related_name='sent_messages',
+        null=True, blank=True,
+    )
+    guest_sender = models.ForeignKey(
+        'GuestReviewer', on_delete=models.CASCADE, null=True, blank=True, related_name='sent_messages'
     )
     # If recipient is null, it's a group message visible to all participants
     recipient = models.ForeignKey(
@@ -1100,8 +1275,8 @@ class SubmissionMessage(models.Model):
         ordering = ['created_at']
 
     def __str__(self):
-        recipient_str = self.recipient.email if self.recipient else "All"
-        return f"Message from {self.sender.email} to {recipient_str}"
+        who = self.sender.email if self.sender_id else (self.guest_sender.email if self.guest_sender_id else '?')
+        return f"Message from {who} in {self.thread}"
 
 
 class DocumentVersion(models.Model):
@@ -1335,3 +1510,33 @@ class Payment(models.Model):
 
 
 ################### End Publication Fees & Payments #########################
+
+
+class EmailTemplate(models.Model):
+    """An edited version of one of the system's automatic emails.
+
+    The defaults live in code (``journalapp.emails.REGISTRY``); a row here only
+    exists once someone edits a template. ``journal`` null means the edit
+    applies to every journal; a row with a journal overrides it for that one.
+    """
+    key = models.CharField(max_length=60)
+    journal = models.ForeignKey(
+        Journal, on_delete=models.CASCADE, null=True, blank=True, related_name='email_templates'
+    )
+    subject = models.CharField(max_length=255)
+    body = models.TextField()
+    enabled = models.BooleanField(default=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+'
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['key', 'journal'], name='uniq_email_template_per_journal'),
+            models.UniqueConstraint(fields=['key'], condition=models.Q(journal__isnull=True),
+                                    name='uniq_email_template_default'),
+        ]
+
+    def __str__(self):
+        return f"{self.key} ({self.journal.short_name if self.journal_id else 'all journals'})"

@@ -1,0 +1,4 @@
+<main><h1>{{ journal.name }}</h1>{% if journal.tagline %}<p>{{ journal.tagline }}</p>{% endif %}
+{{ about|safe }}
+<p>{% if journal.issn_print %}ISSN (Print) {{ journal.issn_print }} {% endif %}{% if journal.issn_online %}ISSN (Online) {{ journal.issn_online }}{% endif %}</p>
+<p><a href="{% url 'journal_issues' journal.slug %}">Issues</a> · <a href="{% url 'journal_board' journal.slug %}">Editorial board</a></p></main>

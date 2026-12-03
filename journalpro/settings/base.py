@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     'django_filters',
     'ckeditor',
     'django.contrib.humanize',
+    'rest_framework',
 ]
 
 
@@ -107,6 +108,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'journalapp.middleware.MaintenanceModeMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -193,3 +195,25 @@ PAYSTACK_PUBLIC_KEY = config('PAYSTACK_PUBLIC_KEY', default='')
 # Where Paystack sends the browser back after payment. Leave blank to use the
 # in-app callback route built from the current request host.
 PAYSTACK_CALLBACK_URL = config('PAYSTACK_CALLBACK_URL', default='')
+
+
+# ---------------------------------------------------------------------------
+# JSON API for the React frontend (frontend/). Same-origin session auth, so
+# the API uses the normal login cookie and Django's CSRF protection.
+# ---------------------------------------------------------------------------
+REST_FRAMEWORK = {
+    'DEFAULT_AUTHENTICATION_CLASSES': [
+        'rest_framework.authentication.SessionAuthentication',
+    ],
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.IsAuthenticated',
+    ],
+    'DEFAULT_RENDERER_CLASSES': [
+        'rest_framework.renderers.JSONRenderer',
+    ],
+    'UNAUTHENTICATED_USER': 'django.contrib.auth.models.AnonymousUser',
+}
+
+# Set VITE_DEV_SERVER=http://localhost:5173 in .env to have Django pages load
+# the React app from the Vite dev server (hot reload) instead of the build.
+VITE_DEV_SERVER = config('VITE_DEV_SERVER', default='')

@@ -1,0 +1,3 @@
+<main><h1>Journals</h1><ul>{% for j in journals %}<li><a href="{% url 'journal_home' j.slug %}">{{ j.name }}</a>{% if j.tagline %} — {{ j.tagline }}{% endif %}</li>{% endfor %}</ul>
+{% if articles %}<h2>Latest articles</h2><ul>{% for a in articles %}<li><a href="{% url 'article_detail' a.pk %}">{{ a.title }}</a></li>{% endfor %}</ul>{% endif %}
+<p><a href="{% url 'all_issues' %}">Archives</a> · <a href="{% url 'article_search' %}">Search articles</a></p></main>
