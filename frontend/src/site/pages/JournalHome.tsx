@@ -33,6 +33,13 @@ export default function JournalHomePage() {
           </section>
         )}
 
+        {j.recent_issues.length > 1 && (
+          <section>
+            <div className="section__head"><h2>Recent issues</h2><Link className="small" to={`/journals/${slug}/issues`}>All issues →</Link></div>
+            <div className="icards icards--row">{j.recent_issues.slice(0, 3).map((i) => <IssueCardLink key={i.id} i={i} />)}</div>
+          </section>
+        )}
+
         <section>
           <div className="section__head"><h2>Recent articles</h2><Link className="small" to={`/articles/search?journal=${slug}`}>All {j.short_name} articles →</Link></div>
           <div className="card"><div className="alist">
@@ -103,13 +110,6 @@ export default function JournalHomePage() {
             {j.contact_email && <><dt>Contact</dt><dd><a href={`mailto:${j.contact_email}`}>{j.contact_email}</a></dd></>}
           </dl>
         </section>
-
-        {j.recent_issues.length > 1 && (
-          <section className="stack" style={{ gap: 10 }}>
-            <h2 style={{ fontSize: 15 }}>Recent issues</h2>
-            {j.recent_issues.slice(1).map((i) => <IssueCardLink key={i.id} i={i} />)}
-          </section>
-        )}
       </aside>
     </div>
     <IndexingStrip services={j.indexing} />
