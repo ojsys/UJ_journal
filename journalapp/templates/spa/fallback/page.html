@@ -1,1 +1,1 @@
-<main><h1>{{ title }}</h1><p><a href="{% url 'journal_home' journal.slug %}">{{ journal.name }}</a></p>{{ body|safe }}</main>
+<main><h1>{{ title }}</h1>{% if journal %}<p><a href="{% url 'journal_home' journal.slug %}">{{ journal.name }}</a></p>{% endif %}{{ body|safe }}</main>

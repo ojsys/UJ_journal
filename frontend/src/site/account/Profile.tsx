@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from 'react-router'
 import { api, get, post } from '../../api/client'
 import { Input, Select, Skeleton, TextArea, initials, useToast } from '../../components/ui'
 import RichText from '../../components/RichText'
@@ -12,9 +13,9 @@ export default function ProfilePage() {
   const qc = useQueryClient()
   const toast = useToast()
   const { data } = useQuery({ queryKey: ['me', 'profile'], queryFn: () => get<ProfileData>('/account/profile/') })
-  const [d, setD] = useState<Omit<ProfileData, 'departments' | 'picture'> | null>(null)
+  const [d, setD] = useState<Omit<ProfileData, 'departments' | 'picture' | 'has_password' | 'google_linked'> | null>(null)
   const [pic, setPic] = useState<File | null>(null)
-  useEffect(() => { if (data && !d) { const { departments: _a, picture: _b, ...rest } = data; setD(rest) } }, [data, d])
+  useEffect(() => { if (data && !d) { const { departments: _a, picture: _b, has_password: _c, google_linked: _d, ...rest } = data; setD(rest) } }, [data, d])
   const { errors, onError } = useFormErrors()
   const save = useMutation({
     mutationFn: () => {
@@ -54,7 +55,11 @@ export default function ProfilePage() {
         <RichText label="Short bio" value={d.bio} onChange={(bio) => setD((x) => x && { ...x, bio })} minHeight={120} maxWords={250} />
         <div><button className="btn btn--primary" type="submit" disabled={save.isPending}>Save profile</button></div>
       </form>
-      <PasswordForm />
+      {data.google_linked && <p className="small muted">Your Google account is connected, so you can use “Continue with Google” to sign in.</p>}
+      {data.has_password ? <PasswordForm /> : (
+        <section className="card stack"><h2 style={{ fontSize: 18 }}>Password</h2>
+          <p className="small">You haven’t set a password. To add one, <Link to="/password-reset/">ask for a link by email</Link>.</p></section>
+      )}
     </div>
   )
 }

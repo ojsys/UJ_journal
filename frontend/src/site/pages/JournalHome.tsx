@@ -1,6 +1,6 @@
 import { Link, useParams } from 'react-router'
 import { useTitle } from '../hooks'
-import { ArticleItem, IssueCardLink } from '../parts'
+import { ArticleItem, IndexingStrip, IssueCardLink, MostRead, StatsStrip } from '../parts'
 import { useJournal } from './JournalLayout'
 
 export default function JournalHomePage() {
@@ -10,6 +10,8 @@ export default function JournalHomePage() {
   if (!j) return null
   const latest = j.latest_issue
   return (
+    <>
+    <div className="wrap"><StatsStrip s={j.stats} /></div>
     <div className="wrap section layout-2">
       <div className="stack" style={{ gap: 32 }}>
         {(j.about || j.description_html) && (
@@ -77,6 +79,20 @@ export default function JournalHomePage() {
           </section>
         )}
 
+        <MostRead articles={j.most_read} />
+
+        {j.top_authors.length > 0 && (
+          <section className="side-card">
+            <h2>Frequent authors</h2>
+            {j.top_authors.map((p) => (
+              <div key={p.slug} className="small">
+                <Link to={`/authors/${p.slug}`} style={{ fontWeight: 600 }}>{p.name}</Link> · {p.articles} articles
+                {p.affiliation && <div className="muted">{p.affiliation}</div>}
+              </div>
+            ))}
+          </section>
+        )}
+
         <section className="side-card">
           <h2>Journal details</h2>
           <dl className="kv">
@@ -96,5 +112,7 @@ export default function JournalHomePage() {
         )}
       </aside>
     </div>
+    <IndexingStrip services={j.indexing} />
+    </>
   )
 }

@@ -1,8 +1,10 @@
 """
-Publication-fee payments via Paystack.
+Author payments via Paystack.
 
-Payment gates *publication*, never submission: an accepted article is held at
-``awaiting_payment`` until the fee is paid or an editor waives it. The webhook
+A journal can charge two fees (``JournalFee``). The *processing* fee is asked
+for on submission: editors are only told about the manuscript, and can only act
+on it, once it is settled. The *publication* fee is asked for on acceptance:
+the article waits at ``awaiting_payment``. An editor can waive either. The webhook
 is the authoritative confirmation (a user who closes the tab must still be
 credited); the browser callback is a convenience that verifies server-side.
 """
@@ -11,8 +13,8 @@ import logging
 import uuid
 
 from django.conf import settings
-from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.http import HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse
@@ -36,8 +38,8 @@ def _new_reference():
 
 
 def _pending_payment(submission):
-    """The current unresolved payment for a submission, if any."""
-    return submission.payments.filter(status='pending').first()
+    """The open publication-fee payment for a submission, if any."""
+    return submission.payments.filter(kind=Payment.PUBLICATION, status='pending').first()
 
 
 def ensure_payment_requested(submission, request):
@@ -71,52 +73,102 @@ def ensure_payment_requested(submission, request):
     return payment
 
 
-def _mark_success(payment, paystack_data):
-    """Idempotently mark a payment successful and clear the submission for
-    publication (back to 'approved' so the editor can complete publishing)."""
-    if payment.status == 'success':
+def request_submission_fee(submission):
+    """Start a new manuscript's processing-fee payment, if its journal charges one."""
+    fee = getattr(submission.journal, 'fee', None)
+    amount = fee.submission_charge if fee else None
+    if amount is None:
+        return None
+    return Payment.objects.create(
+        submission=submission, author=submission.author, kind=Payment.SUBMISSION,
+        amount=amount, currency=fee.currency, reference=_new_reference())
+
+
+def announce_submission(submission, request):
+    """Tell the author it arrived and the editors it's there. With a processing
+    fee this happens once the fee is settled; until then the author is asked to pay."""
+    from . import emails
+    ctx = emails.submission_context(submission, request)
+    due = submission.submission_fee_due
+    if due:
+        emails.send_templated_email('submission_fee_request', [submission.author.email], {
+            **ctx, 'amount': f'{due.currency} {due.amount:,.2f}', 'payment_url': ctx['submission_url'],
+        }, journal=submission.journal)
         return
-    payment.status = 'success'
-    payment.paid_at = timezone.now()
-    payment.paystack_reference = str(paystack_data.get('reference', payment.reference))
-    payment.raw_response = paystack_data
-    payment.save()
+    emails.send_templated_email('submission_received', [submission.author.email], ctx, journal=submission.journal)
+    emails.send_templated_email('editor_new_submission', emails.journal_editor_emails(submission.journal), ctx,
+                                journal=submission.journal)
 
-    submission = payment.submission
-    if submission.status == 'awaiting_payment':
-        submission.status = 'approved'
-        submission.save(update_fields=['status'])
 
+def _mark_success(payment, paystack_data, request):
+    """Mark a payment successful, once, and let the manuscript move on.
+
+    The webhook and the browser callback often arrive together, hence the lock.
+    """
     from .submission_views import log_submission_action
-    log_submission_action(
-        submission, None, 'Publication fee paid',
-        {'reference': payment.reference, 'amount': str(payment.amount)}
-    )
-
-
-# ---------------------------------------------------------------------------
-# Editor: request payment / waive
-# ---------------------------------------------------------------------------
+    with transaction.atomic():
+        payment = Payment.objects.select_for_update().get(pk=payment.pk)
+        if payment.status == 'success':
+            return True
+        paid = paystack_data.get('amount')
+        if isinstance(paid, int) and paid < payment.amount_kobo:
+            logger.error('Payment %s: received %s, expected %s', payment.reference, paid, payment.amount_kobo)
+            return False
+        submission = payment.submission
+        releases = payment.kind == Payment.SUBMISSION and submission.submission_fee_due is not None
+        payment.status = 'success'
+        payment.paid_at = timezone.now()
+        payment.paystack_reference = str(paystack_data.get('reference', payment.reference))
+        payment.raw_response = paystack_data
+        payment.save()
+        if payment.kind == Payment.PUBLICATION and submission.status == 'awaiting_payment':
+            submission.status = 'approved'
+            submission.save(update_fields=['status'])
+        log_submission_action(
+            submission, None, f'{payment.get_kind_display()} paid',
+            {'reference': payment.reference, 'amount': str(payment.amount)})
+    if releases:
+        announce_submission(submission, request)
+    return True
 
 
 # ---------------------------------------------------------------------------
 # Author: pay
 # ---------------------------------------------------------------------------
 
+def _back(pk, outcome):
+    """To the manuscript's page, which explains ``?payment=<outcome>``."""
+    return redirect(f"{reverse('submission_detail', args=[pk])}?payment={outcome}")
+
+
 @login_required
 @require_POST
 def pay(request, pk):
     submission = get_object_or_404(Submission, pk=pk, author=request.user)
-
-    if not submission.requires_payment:
-        messages.info(request, 'No payment is due for this submission.')
-        return redirect('submission_detail', pk=pk)
-
+    payment = submission.submission_fee_due
+    if payment is None:
+        if not submission.requires_payment or submission.status not in ('approved', 'awaiting_payment'):
+            return _back(pk, 'none')
     if not paystack.is_configured():
-        messages.error(request, 'Online payment is not available right now. Please contact the editorial office.')
-        return redirect('submission_detail', pk=pk)
+        return _back(pk, 'unavailable')
+    if payment is None:
+        payment = _pending_payment(submission) or ensure_payment_requested(submission, request)
 
-    payment = _pending_payment(submission) or ensure_payment_requested(submission, request)
+    if payment.status != 'pending' or payment.raw_response.get('started'):
+        # A second try. Paystack refuses a reference it has seen, so first make
+        # sure the earlier try didn't go through, then start a fresh one. The old
+        # row stays: if its money does arrive, the webhook still finds it.
+        data = paystack.verify_transaction(payment.reference)
+        if data is None:
+            return _back(pk, 'error')
+        if data.get('status') == 'success':
+            return _back(pk, 'success' if _mark_success(payment, data, request) else 'error')
+        if data.get('status') in ('pending', 'processing', 'queued'):
+            return _back(pk, 'pending')
+        Payment.objects.filter(pk=payment.pk, status='pending').update(status='failed')
+        payment = Payment.objects.create(
+            submission=submission, author=submission.author, kind=payment.kind, amount=payment.amount,
+            currency=payment.currency, reference=_new_reference())
 
     callback_url = settings.PAYSTACK_CALLBACK_URL or request.build_absolute_uri(reverse('paystack_callback'))
     data = paystack.initialize_transaction(
@@ -127,9 +179,11 @@ def pay(request, pk):
         metadata={'submission_id': submission.pk, 'payment_id': payment.pk},
     )
     if not data or 'authorization_url' not in data:
-        messages.error(request, 'We could not start the payment. Please try again shortly.')
-        return redirect('submission_detail', pk=pk)
-
+        # Nobody was given a page to pay on, so it's safe to retire this reference.
+        Payment.objects.filter(pk=payment.pk, status='pending').update(reference=_new_reference())
+        return _back(pk, 'error')
+    # Conditional, so a webhook that already confirmed this payment isn't overwritten.
+    Payment.objects.filter(pk=payment.pk, status='pending').update(raw_response={'started': True})
     return redirect(data['authorization_url'])
 
 
@@ -138,7 +192,6 @@ def paystack_callback(request):
     """Browser return from Paystack. Verifies server-side, then shows a result."""
     reference = request.GET.get('reference') or request.GET.get('trxref')
     if not reference:
-        messages.error(request, 'Missing payment reference.')
         return redirect('dashboard')
 
     payment = get_object_or_404(Payment, reference=reference)
@@ -146,17 +199,12 @@ def paystack_callback(request):
     if payment.author != request.user and not has_journal_role(
         request.user, payment.submission.journal, roles=DECISION_ROLES
     ):
-        messages.error(request, 'You cannot view this payment.')
         return redirect('dashboard')
 
     data = paystack.verify_transaction(reference)
     if data and data.get('status') == 'success':
-        _mark_success(payment, data)
-        messages.success(request, 'Payment received — thank you. Your article will be published shortly.')
-    else:
-        messages.warning(request, 'Payment not confirmed yet. If you completed it, we will update automatically.')
-
-    return redirect('submission_detail', pk=payment.submission.pk)
+        return _back(payment.submission_id, 'success' if _mark_success(payment, data, request) else 'error')
+    return _back(payment.submission_id, 'pending')
 
 
 @csrf_exempt
@@ -178,7 +226,7 @@ def paystack_webhook(request):
         reference = data.get('reference')
         payment = Payment.objects.filter(reference=reference).first()
         if payment:
-            _mark_success(payment, data)
+            _mark_success(payment, data, request)
 
     # Always 200 so Paystack stops retrying a handled event.
     return HttpResponse(status=200)

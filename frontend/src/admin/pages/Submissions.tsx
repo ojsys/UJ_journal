@@ -7,7 +7,7 @@ import { ErrorNote, Skeleton, formatDate } from '../../components/ui'
 
 export const SUB_PILL: Record<string, string> = {
   New: 'blue', 'Preparing for review': 'blue', 'In review': 'neutral', 'Reviews in': 'amber', 'With editor': 'amber',
-  'Revisions requested': 'neutral', Revised: 'amber', Accepted: 'green', 'Awaiting payment': 'amber',
+  'Revisions requested': 'neutral', Revised: 'amber', Accepted: 'green', 'Awaiting payment': 'amber', 'Awaiting fee': 'amber',
   'In production': 'green', Published: 'green', Rejected: 'red',
 }
 

@@ -17,7 +17,7 @@ from rest_framework.views import APIView
 
 from django.contrib.auth import get_user_model
 
-from ..models import ChecklistItem, HeroSlide, Journal, JournalPage, JournalRole, Rubric
+from ..models import ChecklistItem, HeroSlide, IndexingService, Journal, JournalPage, JournalRole, Rubric
 from ..permissions import CONTENT_ROLES, has_journal_role
 from ..sanitize import clean_html
 from .permissions import IsJournalStaff, IsSiteAdmin
@@ -359,3 +359,68 @@ class HeroSlidesReorder(APIView):
             for i, sid in enumerate(ids):
                 HeroSlide.objects.filter(pk=sid).update(order=i)
         return Response(_slides(request))
+
+
+# ------------------------------------------------- indexing & memberships
+
+class IndexingSerializer(serializers.ModelSerializer):
+    logo = serializers.ImageField(required=False, allow_null=True)
+
+    class Meta:
+        model = IndexingService
+        fields = ('id', 'journal', 'name', 'url', 'logo', 'is_active')
+
+    def validate_url(self, v):
+        if v and not v.lower().startswith(('http://', 'https://')):
+            raise ValidationError('Use a full web address starting with https://.')
+        return v
+
+    def validate_logo(self, f):
+        if f and f.size > 2 * 1024 * 1024:
+            raise ValidationError('Images must be 2 MB or smaller.')
+        return f
+
+    def to_representation(self, obj):
+        return {'id': obj.pk, 'journal': obj.journal_id, 'name': obj.name, 'url': obj.url,
+                'logo': obj.logo.url if obj.logo else None, 'is_active': obj.is_active}
+
+
+def _indexing():
+    return IndexingSerializer(IndexingService.objects.all(), many=True).data
+
+
+def _plain(request):
+    """Form data as a dict, so a field that wasn't sent isn't read as empty."""
+    d = {k: request.data.get(k) for k in request.data.keys()}
+    if d.get('journal') == '':
+        d['journal'] = None
+    return d
+
+
+class IndexingList(APIView):
+    permission_classes = (IsAuthenticated, IsSiteAdmin)
+
+    def get(self, request):
+        return Response(_indexing())
+
+    def post(self, request):
+        s = IndexingSerializer(data=_plain(request))
+        s.is_valid(raise_exception=True)
+        last = IndexingService.objects.order_by('-order').first()
+        s.save(order=(last.order + 1) if last else 0)
+        return Response(_indexing(), status=status.HTTP_201_CREATED)
+
+
+class IndexingDetail(APIView):
+    permission_classes = (IsAuthenticated, IsSiteAdmin)
+
+    def patch(self, request, pk):
+        obj = get_object_or_404(IndexingService, pk=pk)
+        s = IndexingSerializer(obj, data=_plain(request), partial=True)
+        s.is_valid(raise_exception=True)
+        s.save()
+        return Response(_indexing())
+
+    def delete(self, request, pk):
+        get_object_or_404(IndexingService, pk=pk).delete()
+        return Response(_indexing())

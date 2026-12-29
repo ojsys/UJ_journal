@@ -10,7 +10,7 @@ import react from '@vitejs/plugin-react'
 const DJANGO = 'http://127.0.0.1:8000'
 const proxied = ['/api', '/media', '/static', '/login', '/logout', '/password-reset',
   '/password-reset-confirm', '/admin', '/manage', '/dashboard', '/register', '/submissions',
-  '/reviewers', '/assignments', '/guest-review', '/profile', '/my-assignments']
+  '/reviewers', '/assignments', '/guest-review', '/profile', '/my-assignments', '/proofs', '/auth', '/payments']
 
 export default defineConfig(({ command, mode }) => {
   // The rich-text editor engine is a third, separate script (editor.js): pages

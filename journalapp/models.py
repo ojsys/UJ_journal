@@ -42,7 +42,10 @@ class CustomUser(AbstractBaseUser, PermissionsMixin):
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
     date_joined = models.DateTimeField(default=timezone.now)
-    
+    google_sub = models.CharField(
+        max_length=64, unique=True, null=True, blank=True, editable=False,
+        help_text="Google's permanent ID for a linked Google account.")
+
     objects = CustomUserManager()
     
     USERNAME_FIELD = 'email'
@@ -457,6 +460,16 @@ class SiteSettings(models.Model):
     revision_days = models.PositiveSmallIntegerField(default=30)
     max_active_reviews = models.PositiveSmallIntegerField(default=3)
     accept_reviewer_applications = models.BooleanField(default=True)
+    require_min_reviews = models.BooleanField(
+        default=False, help_text="Block accept and revise decisions until enough reviews are in.")
+    require_proof_approval = models.BooleanField(
+        default=False, help_text="Block publishing until the author has approved a proof.")
+
+    # Sign-in and visitor statistics
+    google_sign_in = models.BooleanField(
+        default=True, help_text="Offer “Continue with Google” (once its keys are in .env).")
+    analytics_id = models.CharField(
+        max_length=24, blank=True, help_text="Google Analytics measurement ID, e.g. G-AB12CD34EF.")
 
     # Email
     email_sender_name = models.CharField(
@@ -480,6 +493,33 @@ class SiteSettings(models.Model):
         if SiteSettings.objects.exists() and not self.pk:
             return
         return super().save(*args, **kwargs)
+
+class SitePage(models.Model):
+    """A page about the whole site (About us, Privacy…), edited in the console.
+
+    A journal's own pages are ``JournalPage``.
+    """
+    #: Linked from fixed places on the site, so they can be hidden but not deleted.
+    BUILT_IN = ('about', 'privacy')
+
+    slug = models.SlugField(max_length=80, unique=True)
+    title = models.CharField(max_length=120)
+    content = models.TextField(blank=True)
+    is_published = models.BooleanField(default=False)
+    show_in_footer = models.BooleanField(default=True)
+    order = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['order', 'title']
+
+    def __str__(self):
+        return self.title
+
+    @property
+    def path(self):
+        return '/about/' if self.slug == 'about' else f'/p/{self.slug}/'
+
 
 class HeroSlide(models.Model):
     title = models.CharField(max_length=200)
@@ -674,6 +714,12 @@ class Article(models.Model):
 
     def get_absolute_url(self):
         return reverse('article_detail', kwargs={'pk': self.pk})
+
+    @property
+    def is_sample(self):
+        """Test content, kept out of search engines and Google Scholar. The demo
+        commands use ``.invalid`` addresses, which no real author can have."""
+        return self.author.email.endswith('.invalid')
 
     @property
     def page_numbers(self):
@@ -946,12 +992,28 @@ class Submission(models.Model):
     @property
     def is_paid(self):
         """Whether the publication fee is settled (paid or waived)."""
-        return self.payments.filter(status__in=('success', 'waived')).exists()
+        return self.payments.filter(kind=Payment.PUBLICATION, status__in=Payment.SETTLED).exists()
 
     @property
     def requires_payment(self):
         """Whether publication is currently blocked pending a fee."""
         return self.active_fee is not None and not self.is_paid
+
+    # -- Processing fee (charged on submission) -----------------------------
+
+    @property
+    def submission_fee_payments(self):
+        """Newest first. Empty when no fee applied on the day it was submitted,
+        so changing a journal's fee never affects manuscripts already in."""
+        return [p for p in self.payments.all() if p.kind == Payment.SUBMISSION]
+
+    @property
+    def submission_fee_due(self):
+        """The unpaid processing-fee payment holding this manuscript back, or None."""
+        rows = self.submission_fee_payments
+        if not rows or self.status == 'rejected' or any(p.status in Payment.SETTLED for p in rows):
+            return None
+        return rows[0]
 
     @property
     def current_assignments(self):
@@ -1444,8 +1506,8 @@ class ReviewerApplication(models.Model):
 ################### Publication Fees & Payments #########################
 
 class JournalFee(models.Model):
-    """The publication fee charged for a journal, payable before an accepted
-    article is published. A journal without an active fee publishes for free."""
+    """What a journal charges authors: a processing fee on submission, a
+    publication fee on acceptance, either, or neither. Set in the console."""
     journal = models.OneToOneField(Journal, on_delete=models.CASCADE, related_name='fee')
     amount = models.DecimalField(
         max_digits=10, decimal_places=2, default=0,
@@ -1456,14 +1518,30 @@ class JournalFee(models.Model):
         default=True,
         help_text="Uncheck to publish this journal free of charge."
     )
+    submission_amount = models.DecimalField(
+        max_digits=10, decimal_places=2, default=0,
+        help_text="Amount charged on submission, before editors look at the manuscript."
+    )
+    submission_active = models.BooleanField(default=False, help_text="Charge the processing fee.")
+    note = models.TextField(blank=True, help_text="Shown on the journal's fees page, e.g. who can ask for a waiver.")
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self):
         return f"{self.journal.name}: {self.currency} {self.amount}"
 
+    @property
+    def submission_charge(self):
+        """The processing fee to charge now, or None. Never charged while online
+        payment is off: authors would be stuck with no way to pay."""
+        on = self.submission_active and self.submission_amount > 0 and settings.PAYSTACK_SECRET_KEY
+        return self.submission_amount if on else None
+
 
 class Payment(models.Model):
-    """A publication-fee payment attempt for a submission (via Paystack)."""
+    """One attempt to pay a submission's processing or publication fee (via Paystack)."""
+    SUBMISSION, PUBLICATION = 'submission', 'publication'
+    KIND_CHOICES = ((SUBMISSION, 'Processing fee'), (PUBLICATION, 'Publication fee'))
+    SETTLED = ('success', 'waived')
     STATUS_CHOICES = (
         ('pending', 'Pending'),
         ('success', 'Success'),
@@ -1477,6 +1555,7 @@ class Payment(models.Model):
     author = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='payments'
     )
+    kind = models.CharField(max_length=12, choices=KIND_CHOICES, default=PUBLICATION)
     amount = models.DecimalField(max_digits=10, decimal_places=2)
     currency = models.CharField(max_length=3, default='NGN')
 
@@ -1540,3 +1619,93 @@ class EmailTemplate(models.Model):
 
     def __str__(self):
         return f"{self.key} ({self.journal.short_name if self.journal_id else 'all journals'})"
+
+
+# ============================================================================
+# Indexing, proofs and reviewer certificates
+# ============================================================================
+
+class IndexingService(models.Model):
+    """An index, directory or membership shown on the public site."""
+    journal = models.ForeignKey(
+        Journal, on_delete=models.CASCADE, null=True, blank=True, related_name='indexing',
+        help_text="Leave empty when it covers every journal.")
+    name = models.CharField(max_length=120)
+    url = models.URLField(blank=True)
+    logo = models.ImageField(upload_to='indexing/', blank=True, null=True)
+    order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ['order', 'pk']
+
+    def __str__(self):
+        return self.name
+
+
+class GalleyProof(models.Model):
+    """A typeset PDF sent to the author to check before the article goes live."""
+    STATUS_SENT, STATUS_APPROVED, STATUS_CHANGES = 'sent', 'approved', 'changes'
+    STATUS_CHOICES = (
+        (STATUS_SENT, 'With the author'),
+        (STATUS_APPROVED, 'Approved by the author'),
+        (STATUS_CHANGES, 'Author asked for corrections'),
+    )
+
+    article = models.ForeignKey(Article, on_delete=models.CASCADE, related_name='proofs')
+    file = models.FileField(upload_to='proofs/')
+    note = models.TextField(blank=True, help_text="Editor's note to the author")
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_SENT)
+    author_note = models.TextField(blank=True)
+    sent_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='+')
+    sent_at = models.DateTimeField(auto_now_add=True)
+    responded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-pk']
+
+    def __str__(self):
+        return f'Proof of {self.article} ({self.get_status_display()})'
+
+
+class ReviewCertificate(models.Model):
+    """Proof that someone completed a review, checkable by its code.
+
+    It never names the manuscript: reviews are blind, and a certificate that
+    did would tell the author who reviewed them.
+    """
+    ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'   # no 0/O, 1/I/L
+
+    assignment = models.OneToOneField(Assignment, on_delete=models.CASCADE, related_name='certificate')
+    code = models.CharField(max_length=9, unique=True)
+    reviewer_name = models.CharField(max_length=210)
+    issued_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return self.code
+
+    @classmethod
+    def for_assignment(cls, assignment):
+        """The certificate for a completed review, issued the first time it's asked for."""
+        import secrets
+        if assignment.role != 'reviewer' or assignment.status != 'completed':
+            return None
+        existing = cls.objects.filter(assignment=assignment).first()
+        if existing:
+            return existing
+        while True:
+            raw = ''.join(secrets.choice(cls.ALPHABET) for _ in range(8))
+            code = f'{raw[:4]}-{raw[4:]}'
+            if not cls.objects.filter(code=code).exists():
+                break
+        return cls.objects.get_or_create(
+            assignment=assignment, defaults={'code': code, 'reviewer_name': assignment.reviewer_name})[0]
+
+    @classmethod
+    def find(cls, code):
+        """Look a code up as typed: any case, with or without the dash."""
+        raw = ''.join(c for c in (code or '').upper() if c.isalnum())
+        if len(raw) != 8:
+            return None
+        return (cls.objects.filter(code=f'{raw[:4]}-{raw[4:]}', assignment__status='completed')
+                .select_related('assignment__submission__journal').first())

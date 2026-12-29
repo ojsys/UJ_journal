@@ -1,0 +1,3 @@
+<main><h1>{{ author.name }}</h1>
+{% if author.affiliation %}<p>{{ author.affiliation }}</p>{% endif %}
+<ul>{% for a in author.articles %}<li><a href="{% url 'article_detail' a.id %}">{{ a.title }}</a></li>{% endfor %}</ul></main>

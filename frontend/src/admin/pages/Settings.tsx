@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, get, patch, post, put } from '../../api/client'
+import { ApiError, get, patch, post } from '../../api/client'
 import HeroSlides from './HeroSlides'
-import type { JournalFeeRow, SiteSettingsData, SiteSettingsResponse } from '../../api/types'
+import Indexing from './Indexing'
+import type { SiteSettingsData, SiteSettingsResponse } from '../../api/types'
 import { ErrorNote, Input, Skeleton, TextArea, useToast } from '../../components/ui'
 
 const SECTIONS = [
-  { id: 'general', title: 'General', sub: 'Name, logo, contact, homepage' },
+  { id: 'general', title: 'General', sub: 'Name, logo, contact, footer' },
   { id: 'review', title: 'Submission & review', sub: 'IDs, deadlines, limits' },
-  { id: 'payments', title: 'Payments', sub: 'Paystack and fees' },
+  { id: 'payments', title: 'Payments', sub: 'Paystack connection' },
   { id: 'email', title: 'Email', sub: 'Sender and provider' },
-  { id: 'integrations', title: 'Integrations', sub: 'DOIs, indexing, analytics' },
+  { id: 'integrations', title: 'Integrations', sub: 'Google, analytics, DOIs' },
   { id: 'backups', title: 'Backups & export', sub: 'Data safety' },
 ]
 
@@ -22,10 +23,11 @@ export default function SettingsPage() {
   const qc = useQueryClient()
   const toast = useToast()
   const { data, isLoading, error } = useQuery({ queryKey: ['settings'], queryFn: () => get<SiteSettingsResponse>('/settings/') })
+  const [params] = useSearchParams()
   const [d, setD] = useState<Draft | null>(null)
   const [files, setFiles] = useState<Files>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const [section, setSection] = useState('general')
+  const [section, setSection] = useState(() => SECTIONS.find((s) => s.id === params.get('section'))?.id ?? 'general')
 
   useEffect(() => {
     if (data) { const { logo: _l, favicon: _f, ...rest } = data.settings; setD(rest); setFiles({}) }
@@ -98,7 +100,7 @@ export default function SettingsPage() {
               {section === 'review' && <Review d={d} set={set} errors={errors} />}
               {section === 'payments' && <Payments data={data} />}
               {section === 'email' && <Email d={d} set={set} errors={errors} data={data} />}
-              {section === 'integrations' && <Integrations data={data} />}
+              {section === 'integrations' && <Integrations d={d} set={set} errors={errors} data={data} />}
               {section === 'backups' && <Backups />}
             </>
           )}
@@ -112,7 +114,8 @@ const FIELD_SECTION: Record<string, string> = {
   site_title: 'general', contact_email: 'general', contact_phone: 'general', logo: 'general', favicon: 'general',
   call_for_papers_text: 'general', postal_address: 'general', site_description: 'general',
   reviewers_per_manuscript: 'review', review_days: 'review', revision_days: 'review', max_active_reviews: 'review',
-  email_sender_name: 'email',
+  email_sender_name: 'email', analytics_id: 'integrations',
+  facebook_url: 'general', twitter_url: 'general', instagram_url: 'general', linkedin_url: 'general',
 }
 
 type SectionProps = { d: Draft; set: <K extends keyof Draft>(k: K, v: Draft[K]) => void; errors: Record<string, string> }
@@ -187,6 +190,15 @@ function General({ d, set, errors, data, files, setFiles }: SectionProps & {
         </div>
         <TextArea label="Postal address" rows={3} value={d.postal_address} onChange={(e) => set('postal_address', e.target.value)} />
       </Card>
+      <Card title="Footer">
+        <Input label="Copyright line" value={d.footer_text} error={errors.footer_text} onChange={(e) => set('footer_text', e.target.value)} />
+        <div className="grid-2">
+          {([['facebook_url', 'Facebook'], ['twitter_url', 'X (Twitter)'], ['instagram_url', 'Instagram'], ['linkedin_url', 'LinkedIn']] as const).map(([k, label]) => (
+            <Input key={k} label={`${label} page`} type="url" placeholder="https://" value={d[k]} error={errors[k]} onChange={(e) => set(k, e.target.value)} />
+          ))}
+        </div>
+        <p className="small muted" style={{ margin: 0 }}>Empty ones aren’t shown. The description and contact details above also appear in the footer, and you can add links under <Link to="/console/pages">Site pages</Link>.</p>
+      </Card>
       <Card title="Homepage">
         <Toggle label='Show "Call for papers" banner' hint="A strip across the top of every public page, with a link to submit."
           checked={d.show_call_for_papers} onChange={(v) => set('show_call_for_papers', v)} />
@@ -197,6 +209,7 @@ function General({ d, set, errors, data, files, setFiles }: SectionProps & {
         {d.maintenance_mode && <div className="alert alert--info">Once saved, the public site is closed to visitors until you turn this off.</div>}
       </Card>
       <HeroSlides />
+      <Indexing journals={data.journals} />
     </>
   )
 }
@@ -234,6 +247,12 @@ function Review({ d, set, errors }: SectionProps) {
           <NumberField label="Days for revisions" value={d.revision_days} error={errors.revision_days}
             hint="Given to authors as a due date; flagged when passed." onChange={(n) => set('revision_days', n)} />
         </div>
+        <Toggle label={`Require ${d.reviewers_per_manuscript || ''} completed review${d.reviewers_per_manuscript === 1 ? '' : 's'} before a decision`}
+          hint="Blocks “accept” and “request revisions” until they’re in. Rejecting is always possible."
+          checked={d.require_min_reviews} onChange={(v) => set('require_min_reviews', v)} />
+        <Toggle label="Require the author to approve a proof before publishing"
+          hint="Applies to articles that came from a submission. When off, only a proof you’ve sent and not had approved holds an issue back."
+          checked={d.require_proof_approval} onChange={(v) => set('require_proof_approval', v)} />
       </Card>
       <Card title="Submissions">
         <div className="field">
@@ -265,44 +284,10 @@ function Payments({ data }: { data: SiteSettingsResponse }) {
         </dl>
         {!p.connected && <p className="small muted" style={{ margin: 0 }}>Set PAYSTACK_PUBLIC_KEY and PAYSTACK_SECRET_KEY in the server’s .env file, then restart the app.</p>}
       </Card>
-      <Card title="Fees (charged on acceptance)">
-        <p className="small muted" style={{ margin: 0 }}>Authors pay after their article is accepted, before it’s published. Set 0 or untick to publish for free.</p>
-        <div className="stack" style={{ gap: 0 }}>
-          {data.fees.map((f) => <FeeRow key={f.journal} fee={f} />)}
-        </div>
-        <div className="row small muted" style={{ gap: 16 }}>
-          <span>On submission: <span className="pill pill--neutral">Not set up</span></span>
-          <span>Hard copy: <span className="pill pill--neutral">Not set up</span></span>
-        </div>
+      <Card title="Fees">
+        <p className="small" style={{ margin: 0 }}>Set what each journal charges, and see every payment, under <Link to="/console/fees">Fees &amp; payments</Link>.</p>
       </Card>
     </>
-  )
-}
-
-function FeeRow({ fee }: { fee: JournalFeeRow }) {
-  const qc = useQueryClient()
-  const toast = useToast()
-  const [amount, setAmount] = useState(fee.amount)
-  const [active, setActive] = useState(fee.is_active)
-  const [err, setErr] = useState('')
-  const dirty = amount !== fee.amount || active !== fee.is_active
-  const save = useMutation({
-    mutationFn: () => put<JournalFeeRow>(`/settings/fees/${fee.journal}/`, { amount, is_active: active }),
-    onSuccess: (row) => {
-      qc.setQueryData<SiteSettingsResponse>(['settings'], (old) => old && { ...old, fees: old.fees.map((f) => (f.journal === row.journal ? row : f)) })
-      setAmount(row.amount); setActive(row.is_active); setErr('')
-      toast(`${row.short_name} fee saved`)
-    },
-    onError: (e) => setErr(e instanceof ApiError ? (e.fieldErrors.amount ?? e.message) : String(e)),
-  })
-  return (
-    <div className="row" style={{ padding: '12px 0', borderTop: '1px solid var(--divider)', gap: 12, alignItems: 'flex-end' }}>
-      <div style={{ flex: '1 1 160px', fontWeight: 600, color: fee.color, alignSelf: 'center' }}>{fee.short_name}<div className="small muted" style={{ fontWeight: 400 }}>{fee.name}</div></div>
-      <Input label={`Amount (${fee.currency})`} inputMode="decimal" value={amount} error={err} style={{ width: 140 }}
-        onChange={(e) => setAmount(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (dirty) save.mutate() } }} />
-      <label className="check" style={{ marginBottom: 10 }}><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />Charge</label>
-      <button type="button" className="btn btn--sm" style={{ marginBottom: 6 }} disabled={!dirty || save.isPending} onClick={() => save.mutate()}>Save</button>
-    </div>
   )
 }
 
@@ -352,11 +337,24 @@ function Integration({ name, body, state }: { name: string; body: ReactNode; sta
   )
 }
 
-function Integrations({ data }: { data: SiteSettingsResponse }) {
+function Integrations({ d, set, errors, data }: SectionProps & { data: SiteSettingsResponse }) {
+  const g = data.google
   return (
-    <Card title="Integrations">
+    <>
+    <Card title="Sign in with Google" aside={<span className={`pill pill--${g.configured ? (d.google_sign_in ? 'green' : 'neutral') : 'neutral'}`}>{!g.configured ? 'Not set up' : d.google_sign_in ? 'On' : 'Off'}</span>}>
+      <Toggle label="Let people sign in and register with Google" hint={g.configured ? 'Passwords keep working either way.' : 'Takes effect once the Google keys are on the server.'}
+        checked={d.google_sign_in} onChange={(v) => set('google_sign_in', v)} />
+      {!g.configured && <p className="small muted" style={{ margin: 0 }}>Create an OAuth client in the Google Cloud console, then put GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the server’s .env file and restart the app.</p>}
+      <div className="small"><span className="muted">Redirect address to give Google</span>
+        <div className="row"><span className="mono" style={{ wordBreak: 'break-all' }}>{g.redirect_uri}</span><CopyButton text={g.redirect_uri} /></div></div>
+    </Card>
+    <Card title="Google Analytics" aside={<span className={`pill pill--${data.settings.analytics_id ? 'green' : 'neutral'}`}>{data.settings.analytics_id ? 'On' : 'Off'}</span>}>
+      <Input label="Measurement ID" placeholder="G-AB12CD34EF" value={d.analytics_id} error={errors.analytics_id} onChange={(e) => set('analytics_id', e.target.value)}
+        hint="Optional. Visitors are asked first, and it never runs on sign-in, submission or review pages. Leave empty to turn it off." />
+    </Card>
+    <Card title="Other integrations">
       <div>
-        <Integration name="Analytics" state="on"
+        <Integration name="Built-in statistics" state="on"
           body={<>Counts article views and PDF downloads for the dashboard (bots excluded). {data.analytics.views_counted.toLocaleString()} views counted so far.</>} />
         <Integration name="Google Scholar" state="on" body="Citation tags on every published article page so Scholar can index it." />
         <Integration name="Crossref DOIs" state="off" body="Register a DOI for each article when its issue is published. Needs a Crossref membership and prefix." />
@@ -364,6 +362,7 @@ function Integrations({ data }: { data: SiteSettingsResponse }) {
         <Integration name="Similarity check" state="off" body="Upload reports from your plagiarism tool, or connect an API if the department has one." />
       </div>
     </Card>
+    </>
   )
 }
 

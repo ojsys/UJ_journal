@@ -2,7 +2,7 @@ import { Link } from 'react-router'
 import { ErrorNote, Skeleton } from '../components/ui'
 import { formatLongDate, isNotFound } from './hooks'
 import NotFound from './pages/NotFound'
-import type { ArticleCard, IssueCard, JournalCard } from './types'
+import type { ArticleCard, IndexingService, IssueCard, JournalCard, Stats } from './types'
 
 export function ArticleItem({ a, showJournal = true, showAbstract = true }: { a: ArticleCard; showJournal?: boolean; showAbstract?: boolean }) {
   return (
@@ -48,6 +48,43 @@ export function IssueCardLink({ i, showJournal = false }: { i: IssueCard; showJo
       {i.title && <span className="small">{i.title}</span>}
       <span className="small muted">{i.article_count ?? 0} article{i.article_count === 1 ? '' : 's'}{i.published_date && ` · ${formatLongDate(i.published_date)}`}</span>
     </Link>
+  )
+}
+
+export function StatsStrip({ s }: { s: Stats }) {
+  // Zeros on a new journal say nothing useful.
+  const rows = ([['Articles', s.articles], ['Authors', s.authors], ['Article views', s.views], ['Downloads', s.downloads]] as const).filter(([, n]) => n > 0)
+  if (rows.length < 2) return null
+  return <dl className="stats">{rows.map(([k, n]) => <div key={k}><dt>{k}</dt><dd>{n.toLocaleString()}</dd></div>)}</dl>
+}
+
+export function MostRead({ articles, showJournal = false }: { articles: ArticleCard[]; showJournal?: boolean }) {
+  if (articles.length === 0) return null
+  return (
+    <section className="side-card">
+      <h2>Most read</h2>
+      <ol className="ranked">
+        {articles.map((a) => (
+          <li key={a.id}><Link to={`/articles/${a.id}`}>{a.title}</Link>
+            <span className="small muted">{showJournal && a.journal && `${a.journal.short_name} · `}{a.views!.toLocaleString()} view{a.views === 1 ? '' : 's'}</span></li>
+        ))}
+      </ol>
+    </section>
+  )
+}
+
+export function IndexingStrip({ services }: { services: IndexingService[] }) {
+  if (services.length === 0) return null
+  return (
+    <section className="wrap section">
+      <h2 style={{ fontSize: 18, marginBottom: 12 }}>Indexing and memberships</h2>
+      <ul className="indexing">
+        {services.map((s) => {
+          const face = s.logo ? <img src={s.logo} alt={s.name} loading="lazy" /> : <span>{s.name}</span>
+          return <li key={s.name}>{s.url ? <a href={s.url} target="_blank" rel="noreferrer">{face}</a> : face}</li>
+        })}
+      </ul>
+    </section>
   )
 }
 

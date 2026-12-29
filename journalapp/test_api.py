@@ -657,7 +657,8 @@ class SiteSettingsTests(ApiTestCase):
         data = self.as_(self.admin).get(self.url).json()
         self.assertEqual(data['settings']['review_days'], 28)
         self.assertIn('paystack', data)
-        self.assertEqual(len(data['fees']), Journal.objects.count())
+        self.assertEqual(len(data['journals']), Journal.objects.count())
+        self.assertEqual(len(self.client.get('/api/v1/payments/').json()['fees']), Journal.objects.count())
 
     def test_validation(self):
         self.assertEqual(self.patch_({'review_days': 0}).status_code, 400)

@@ -102,7 +102,7 @@ function RolePills({ user, color }: { user: User; color: (id: number) => string 
   if (!user.is_super_admin && user.roles.length === 0) return <span className="pill pill--neutral">Author</span>
   return (
     <div className="chips">
-      {user.is_super_admin && <span className="pill pill--dark">Super admin</span>}
+      {user.is_super_admin && <span className="pill pill--dark">{user.is_owner ? 'Owner' : 'Super admin'}</span>}
       {user.roles.map((r) => (
         <span key={`${r.journal}-${r.role}`} className="pill"
           style={{ background: `color-mix(in srgb, ${color(r.journal)} 12%, white)`, color: color(r.journal) }}>
@@ -165,11 +165,12 @@ function PermissionsForm({ user, journals, roles, isSelf }: {
       </div>
 
       <label className="check" style={{ alignItems: 'flex-start', padding: 14, background: 'var(--surface-2)', borderRadius: 10 }}>
-        <input type="checkbox" checked={superAdmin} disabled={isSelf} onChange={(e) => setSuperAdmin(e.target.checked)} />
+        <input type="checkbox" checked={superAdmin} disabled={isSelf || user.is_owner} onChange={(e) => setSuperAdmin(e.target.checked)} />
         <span style={{ display: 'flex', flexDirection: 'column' }}>
           <span style={{ fontWeight: 600 }}>Super admin</span>
           <span className="small muted" style={{ fontWeight: 400 }}>
-            Full access to every journal, users and site settings.{isSelf && ' You can’t remove this from yourself.'}
+            {user.is_owner ? 'This person owns the site and also has the Django admin. Only that admin can change it.'
+              : <>Full access to every journal, users, fees and site settings in this console. No access to the Django admin.{isSelf && ' You can’t remove this from yourself.'}</>}
           </span>
         </span>
       </label>
@@ -211,7 +212,7 @@ function PermissionsForm({ user, journals, roles, isSelf }: {
           <button type="button" className="btn btn--sm" disabled={reset.isPending} onClick={() => reset.mutate()}>
             {user.status === 'Invited' ? 'Resend invite' : 'Reset password'}
           </button>
-          {!isSelf && (
+          {!isSelf && !user.is_owner && (
             <button type="button" className={`btn btn--sm ${user.is_active ? 'btn--danger' : ''}`} disabled={active.isPending}
               onClick={() => { if (!user.is_active || window.confirm(`Deactivate ${user.name}? They won’t be able to sign in.`)) active.mutate() }}>
               {user.is_active ? 'Deactivate' : 'Reactivate'}

@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import account, public, dashboard, email_templates, journal_content, reviewers, site_settings, submissions, views
+from . import account, public, dashboard, email_templates, journal_content, payments, proofs, reviewers, site_pages, site_settings, submissions, views
 
 urlpatterns = [
     # Accounts, authors and reviewers (React account pages)
@@ -14,6 +14,7 @@ urlpatterns = [
     path('account/submissions/', account.AuthorSubmissions.as_view(), name='api_author_submissions'),
     path('account/submissions/<int:pk>/', account.AuthorSubmission.as_view(), name='api_author_submission'),
     path('account/submissions/<int:pk>/revise/', account.AuthorRevise.as_view(), name='api_author_revise'),
+    path('account/submissions/<int:pk>/proof/', account.AuthorProof.as_view(), name='api_author_proof'),
     path('account/submissions/<int:pk>/messages/', account.AuthorThread.as_view(), name='api_author_thread'),
     path('account/submissions/<int:pk>/reviews/<int:aid>/annotated/', account.AuthorAnnotatedCopy.as_view(), name='api_author_annotated'),
     path('account/reviews/', account.MyAssignments.as_view(), name='api_my_reviews'),
@@ -26,6 +27,8 @@ urlpatterns = [
 
     # Public site (read-only, no login)
     path('public/site/', public.SiteInfo.as_view(), name='api_public_site'),
+    path('public/pages/<slug:slug>/', public.SitePageView.as_view(), name='api_public_site_page'),
+    path('public/contact/', public.Contact.as_view(), name='api_public_contact'),
     path('public/home/', public.Home.as_view(), name='api_public_home'),
     path('public/journals/', public.JournalList.as_view(), name='api_public_journals'),
     path('public/journals/<slug:slug>/', public.JournalHome.as_view(), name='api_public_journal'),
@@ -34,6 +37,9 @@ urlpatterns = [
     path('public/journals/<slug:slug>/issues/<int:pk>/', public.IssueDetail.as_view(), name='api_public_issue'),
     path('public/journals/<slug:slug>/pages/<slug:page_slug>/', public.JournalPageView.as_view(), name='api_public_page'),
     path('public/articles/<int:pk>/', public.ArticleDetail.as_view(), name='api_public_article'),
+    path('public/journals/<slug:slug>/fees/', public.JournalFees.as_view(), name='api_public_fees'),
+    path('public/authors/<slug:slug>/', public.AuthorPage.as_view(), name='api_public_author'),
+    path('public/certificates/', public.CertificateCheck.as_view(), name='api_public_certificate'),
     path('public/search/', public.Search.as_view(), name='api_public_search'),
     path('public/archives/', public.Archives.as_view(), name='api_public_archives'),
 
@@ -62,6 +68,8 @@ urlpatterns = [
     path('hero-slides/', journal_content.HeroSlides.as_view(), name='api_hero_slides'),
     path('hero-slides/reorder/', journal_content.HeroSlidesReorder.as_view()),
     path('hero-slides/<int:pk>/', journal_content.HeroSlideDetail.as_view(), name='api_hero_slide'),
+    path('indexing/', journal_content.IndexingList.as_view(), name='api_indexing'),
+    path('indexing/<int:pk>/', journal_content.IndexingDetail.as_view(), name='api_indexing_detail'),
     path('board/', views.BoardMemberCreate.as_view(), name='api_board_members'),
     path('board/<int:pk>/', views.BoardMemberDetail.as_view(), name='api_board_member'),
 
@@ -71,6 +79,7 @@ urlpatterns = [
     path('issues/<int:pk>/unpublish/', views.IssueUnpublish.as_view(), name='api_issue_unpublish'),
 
     path('articles/', views.ArticleCreate.as_view(), name='api_articles'),
+    path('articles/<int:pk>/proof/', proofs.ArticleProof.as_view(), name='api_article_proof'),
     path('articles/<int:pk>/', views.ArticleDetail.as_view(), name='api_article'),
 
     path('reviewers/', reviewers.ReviewerPool.as_view(), name='api_reviewers'),
@@ -84,7 +93,10 @@ urlpatterns = [
     path('email-templates/<slug:key>/preview/', email_templates.EmailTemplatePreview.as_view(), name='api_email_preview'),
 
     path('settings/', site_settings.SiteSettingsView.as_view(), name='api_settings'),
-    path('settings/fees/<int:journal_id>/', site_settings.JournalFeeView.as_view(), name='api_settings_fee'),
+    path('site-pages/', site_pages.SitePages.as_view(), name='api_site_pages'),
+    path('site-pages/<int:pk>/', site_pages.SitePageDetail.as_view(), name='api_site_page'),
+    path('payments/', payments.Payments.as_view(), name='api_payments'),
+    path('settings/fees/<int:journal_id>/', payments.JournalFeeView.as_view(), name='api_settings_fee'),
     path('settings/test-email/', site_settings.TestEmailView.as_view(), name='api_settings_test_email'),
     path('export/articles.csv', site_settings.ArticlesCsvExport.as_view(), name='api_export_articles'),
 

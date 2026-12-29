@@ -78,7 +78,15 @@ export interface Article {
   display_status: ArticleStatus
   published_at: string | null
   authors: ArticleAuthor[]
+  references: string
+  proof: ProofState
 }
+
+export interface Proof {
+  id: number; status: 'sent' | 'approved' | 'changes'; status_label: string; note: string; author_note: string
+  sent_at: string; responded_at: string | null; url: string
+}
+export interface ProofState { can_send: boolean; latest: Proof | null }
 
 export interface IssueDetail extends Issue {
   articles: Article[]
@@ -98,6 +106,7 @@ export interface User {
   last_name: string
   name: string
   is_super_admin: boolean
+  is_owner: boolean
   is_active: boolean
   status: 'Active' | 'Invited' | 'Deactivated'
   last_login: string | null
@@ -231,18 +240,35 @@ export interface SiteSettingsData {
   show_call_for_papers: boolean; call_for_papers_text: string; maintenance_mode: boolean
   manuscript_id_style: 'ms' | 'journal'; reviewers_per_manuscript: number; review_days: number
   revision_days: number; max_active_reviews: number; accept_reviewer_applications: boolean
-  email_sender_name: string
+  email_sender_name: string; require_min_reviews: boolean; require_proof_approval: boolean
+  google_sign_in: boolean; analytics_id: string
+  facebook_url: string; twitter_url: string; instagram_url: string; linkedin_url: string
 }
 
 export interface JournalFeeRow {
-  journal: number; short_name: string; name: string; color: string
-  amount: string; currency: string; is_active: boolean
+  journal: number; short_name: string; name: string; color: string; slug: string
+  currency: string; note: string; amount: string; is_active: boolean
+  submission_amount: string; submission_active: boolean
+}
+export interface PaymentRow {
+  id: number; reference: string; kind: string; status: string; amount: string; created_at: string; paid_at: string | null
+  author: string; submission: number; manuscript_id: string; journal: { short_name: string; color: string }
+  waived_by: string; waiver_reason: string
+}
+export interface PaymentsResponse {
+  results: PaymentRow[]; counts: Record<string, number>; received: { currency: string; total: string }[]
+  page: number; pages: number; total: number; fees: JournalFeeRow[]; can_edit_fees: boolean; online: boolean
+}
+export interface SitePageRow {
+  id: number; slug: string; title: string; content: string; is_published: boolean; show_in_footer: boolean
+  path: string; built_in: boolean; updated_at: string
 }
 
 export interface SiteSettingsResponse {
   settings: SiteSettingsData
   paystack: { connected: boolean; mode: 'live' | 'test' | null; public_key: string; webhook_url: string }
-  fees: JournalFeeRow[]
+  journals: { id: number; short_name: string; name: string }[]
+  google: { configured: boolean; redirect_uri: string }
   email: { from_address: string; backend: string; host: string; delivers: boolean }
   analytics: { views_counted: number }
 }
@@ -273,10 +299,10 @@ export interface SubmissionDetailData {
   author: { id: number; name: string; email: string; affiliation: string }
   cover_letter: string; submitted_at: string; updated_at: string; original_url: string | null
   round: number | null; versions: DocVersion[]; has_review_copy: boolean
-  assignments: ReviewAssignment[]; reviewers_target: number
+  assignments: ReviewAssignment[]; reviewers_target: number; reviews_short: number
   log: { action: string; by: string; at: string; details: Record<string, unknown> }[]
-  fee: { amount: string | null; settled: boolean; payments: { status: string; amount: string; at: string }[] }
-  article: { id: number; title: string; status: string; issue: string | null; issue_id: number | null } | null
+  fee: { amount: string | null; settled: boolean; processing: { amount: string; settled: boolean } | null; payments: { kind: string; status: string; amount: string; at: string }[] }
+  article: { id: number; title: string; status: string; issue: string | null; issue_id: number | null; proof: ProofState } | null
   actions: Record<'upload_review_copy' | 'assign' | 'request_revision' | 'accept' | 'reject' | 'new_round' |
     'share_reviews' | 'send_to_production' | 'waive_fee', boolean>
   email_sent?: boolean

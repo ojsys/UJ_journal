@@ -5,6 +5,7 @@ import { ApiError, get, post } from '../../api/client'
 import type { MessageThread, ReviewAssignment, ReviewerOption, SubmissionDetailData, ThreadMessage } from '../../api/types'
 import { Dialog, ErrorNote, Skeleton, TextArea, formatDate, useToast } from '../../components/ui'
 import { RichView } from '../../components/RichText'
+import ProofPanel from '../../components/Proof'
 import { SUB_PILL } from './Submissions'
 
 type Decision = 'revise' | 'accept' | 'reject' | 'new_round'
@@ -55,8 +56,10 @@ export default function SubmissionDetailPage() {
 
           <Section title="Decision">
             <div className="row">
-              {s.actions.accept && <button type="button" className="btn btn--success" onClick={() => setDialog('accept')}>Accept</button>}
-              {s.actions.request_revision && <button type="button" className="btn" onClick={() => setDialog('revise')}>Request revisions</button>}
+              {s.reviews_short > 0 && (s.actions.accept || s.actions.request_revision) && <p className="small muted" style={{ margin: 0, flexBasis: '100%' }}>
+                {s.reviews_short} more review{s.reviews_short === 1 ? ' is' : 's are'} needed before you can accept or request revisions.</p>}
+              {s.actions.accept && <button type="button" className="btn btn--success" disabled={s.reviews_short > 0} onClick={() => setDialog('accept')}>Accept</button>}
+              {s.actions.request_revision && <button type="button" className="btn" disabled={s.reviews_short > 0} onClick={() => setDialog('revise')}>Request revisions</button>}
               {s.actions.new_round && <button type="button" className="btn" onClick={() => setDialog('new_round')}>Send for another round</button>}
               {s.actions.share_reviews && <ShareButton id={s.id} />}
               {s.actions.reject && <button type="button" className="btn btn--danger" onClick={() => setDialog('reject')}>Reject</button>}
@@ -104,11 +107,12 @@ export default function SubmissionDetailPage() {
             <p className="small muted" style={{ margin: 0 }}>Reviewers only ever receive review copies, never the original.</p>
           </Section>
 
-          {(s.fee.amount || s.fee.payments.length > 0) && (
-            <Section title="Publication fee" aside={<span className={`pill pill--${s.fee.settled ? 'green' : 'amber'}`}>{s.fee.settled ? 'Settled' : 'Unpaid'}</span>}>
-              {s.fee.amount && <div className="small">{s.fee.amount}</div>}
-              {s.fee.payments.map((p, i) => <div key={i} className="small muted">{p.status} · {p.amount} · {formatDate(p.at)}</div>)}
-              {s.actions.waive_fee && <button type="button" className="btn btn--sm" onClick={() => setDialog('waive')}>Waive fee</button>}
+          {(s.fee.amount || s.fee.processing || s.fee.payments.length > 0) && (
+            <Section title="Fees">
+              {s.fee.processing && <FeeLine label="Processing fee" amount={s.fee.processing.amount} settled={s.fee.processing.settled} />}
+              {(s.fee.amount || s.fee.settled) && <FeeLine label="Publication fee" amount={s.fee.amount ?? ''} settled={s.fee.settled} />}
+              {s.fee.payments.map((p, i) => <div key={i} className="small muted">{p.kind}: {p.status} · {p.amount} · {formatDate(p.at)}</div>)}
+              {s.actions.waive_fee && <button type="button" className="btn btn--sm" onClick={() => setDialog('waive')}>Waive {unpaidProcessing(s) ? 'processing' : 'publication'} fee</button>}
             </Section>
           )}
 
@@ -122,6 +126,7 @@ export default function SubmissionDetailPage() {
                       ? <a href={`/articles/${s.article.id}/`}>View article ↗</a>
                       : <Link to={`/console/issues?journal=${s.journal.id}&issue=${s.article.issue_id}`}>Open the issue to add the PDF →</Link>}
                   </div>
+                  <div style={{ marginTop: 10 }}><ProofPanel articleId={s.article.id} proof={s.article.proof} onChange={(proof) => set({ ...s, article: { ...s.article!, proof } })} /></div>
                 </div>
               ) : (
                 <button type="button" className="btn btn--primary btn--sm" onClick={() => setDialog('production')}>Send to production</button>
@@ -134,7 +139,7 @@ export default function SubmissionDetailPage() {
       {dialog === 'copy' && <ReviewCopyDialog id={s.id} onDone={set} onClose={() => setDialog(null)} />}
       {dialog === 'assign' && <AssignDialog s={s} onDone={set} onClose={() => setDialog(null)} />}
       {dialog === 'production' && <ProductionDialog s={s} onDone={set} onClose={() => setDialog(null)} />}
-      {dialog === 'waive' && <WaiveDialog id={s.id} onDone={set} onClose={() => setDialog(null)} />}
+      {dialog === 'waive' && <WaiveDialog id={s.id} name={unpaidProcessing(s) ? 'processing' : 'publication'} onDone={set} onClose={() => setDialog(null)} />}
       {(dialog === 'revise' || dialog === 'accept' || dialog === 'reject' || dialog === 'new_round') &&
         <DecisionDialog s={s} decision={dialog} onDone={set} onClose={() => setDialog(null)} />}
     </>
@@ -150,12 +155,20 @@ function Section({ title, aside, children }: { title: string; aside?: ReactNode;
   )
 }
 
+const unpaidProcessing = (s: SubmissionDetailData) => !!s.fee.processing && !s.fee.processing.settled
+
+function FeeLine({ label, amount, settled }: { label: string; amount: string; settled: boolean }) {
+  return <div className="spread small"><span>{label}{amount && ` · ${amount}`}</span><span className={`pill pill--${settled ? 'green' : 'amber'}`}>{settled ? 'Settled' : 'Unpaid'}</span></div>
+}
+
 /** One line telling the editor what the manuscript is waiting for. */
 function NextStep({ s, onAction }: { s: SubmissionDetailData; onAction: (d: 'copy' | 'assign' | 'production' | 'accept') => void }) {
   const live = s.assignments.filter((a) => a.status !== 'declined')
   const inCount = live.filter((a) => a.status === 'completed').length
   let text = ''; let cta: ReactNode = null
-  if (!s.has_review_copy && s.actions.upload_review_copy) {
+  if (unpaidProcessing(s) && s.status !== 'rejected') {
+    text = 'Waiting for the author to pay the processing fee. Review can start once it’s paid or waived.'
+  } else if (!s.has_review_copy && s.actions.upload_review_copy) {
     text = 'Desk check: read the original, then upload a copy with the author’s name and affiliation removed.'
     cta = <button type="button" className="btn btn--primary btn--sm" onClick={() => onAction('copy')}>Upload review copy</button>
   } else if (s.actions.assign && live.length < s.reviewers_target) {
@@ -409,7 +422,7 @@ function ProductionDialog({ s, onDone, onClose }: { s: SubmissionDetailData; onD
   )
 }
 
-function WaiveDialog({ id, onDone, onClose }: { id: number; onDone: (d: SubmissionDetailData) => void; onClose: () => void }) {
+function WaiveDialog({ id, name, onDone, onClose }: { id: number; name: string; onDone: (d: SubmissionDetailData) => void; onClose: () => void }) {
   const toast = useToast()
   const [reason, setReason] = useState('')
   const go = useMutation({
@@ -418,7 +431,7 @@ function WaiveDialog({ id, onDone, onClose }: { id: number; onDone: (d: Submissi
     onError: (e) => toast(e.message, 'error'),
   })
   return (
-    <Dialog title="Waive publication fee" onClose={onClose}>
+    <Dialog title={`Waive ${name} fee`} onClose={onClose}>
       <form className="stack" onSubmit={(e) => { e.preventDefault(); go.mutate() }}>
         <TextArea label="Reason" required rows={3} value={reason} onChange={(e) => setReason(e.target.value)} hint="Kept in the manuscript’s record." />
         <div className="form-actions">

@@ -2,7 +2,7 @@ import { createBrowserRouter } from 'react-router'
 import SiteLayout from './SiteLayout'
 import HomePage from './pages/Home'
 import JournalsPage from './pages/Journals'
-import JournalLayout from './pages/JournalLayout'
+import JournalLayout, { CurrentIssue } from './pages/JournalLayout'
 import JournalHomePage from './pages/JournalHome'
 import BoardPage from './pages/Board'
 import IssuesPage from './pages/Issues'
@@ -11,6 +11,12 @@ import PolicyPage from './pages/Policy'
 import ArticlePage from './pages/Article'
 import SearchPage from './pages/Search'
 import ArchivesPage from './pages/Archives'
+import AuthorPage from './pages/Author'
+import FeesPage from './pages/Fees'
+import ForEditorsPage from './pages/ForEditors'
+import VerifyCertificatePage from './pages/VerifyCertificate'
+import SitePageView from './pages/SitePage'
+import ContactPage from './pages/Contact'
 import NotFound from './pages/NotFound'
 import { LoginPage, PasswordResetConfirmPage, PasswordResetPage, RegisterPage } from './account/Auth'
 import DashboardPage, { MyReviewsPage, MySubmissionsPage } from './account/Dashboard'
@@ -33,6 +39,8 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <JournalHomePage /> },
           { path: 'editorial-board', element: <BoardPage /> },
+          { path: 'current-issue', element: <CurrentIssue /> },
+          { path: 'fees', element: <FeesPage /> },
           { path: 'issues', element: <IssuesPage /> },
           { path: 'issues/:id', element: <IssuePage /> },
           { path: 'p/:page', element: <PolicyPage /> },
@@ -42,6 +50,12 @@ export const router = createBrowserRouter([
       { path: '/articles/search', element: <SearchPage /> },
       { path: '/articles/:id', element: <ArticlePage /> },
       { path: '/archives', element: <ArchivesPage /> },
+      { path: '/authors/:slug', element: <AuthorPage /> },
+      { path: '/about', element: <SitePageView slug="about" /> },
+      { path: '/p/:page', element: <SitePageView /> },
+      { path: '/contact', element: <ContactPage /> },
+      { path: '/for-editors', element: <ForEditorsPage /> },
+      { path: '/verify-certificate', element: <VerifyCertificatePage /> },
       // accounts
       { path: '/login', element: <LoginPage /> },
       { path: '/register', element: <RegisterPage /> },

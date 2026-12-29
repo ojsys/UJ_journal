@@ -29,12 +29,14 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .. import emails, messaging
+from .. import emails, google_auth, messaging
 from ..models import (
-    Assignment, ChecklistResponse, Department, DocumentVersion, GuestReviewer, Journal, SiteSettings,
+    Assignment, ChecklistResponse, Department, DocumentVersion, GuestReviewer, Journal, Payment, SiteSettings,
     Submission, SubmissionLog, SubmissionMessage,
 )
+from ..payment_views import announce_submission, request_submission_fee
 from ..sanitize import clean_html, text_length
+from .proofs import answer_proof, author_proof
 from .public import journal_tag
 
 logger = logging.getLogger('journalapp')
@@ -87,7 +89,9 @@ class Login(APIView):
             authenticate(request, username=email, password=password)
         if user is None:
             raise ValidationError({'detail': 'That email and password don’t match an account.'})
+        link = google_auth.take_pending_link(request)
         login(request, user)
+        google_auth.finish_link(link, user)
         if not request.data.get('remember'):
             request.session.set_expiry(0)           # until the browser closes
         return Response({'redirect': safe_next(request, request.data.get('next'), user)})
@@ -137,6 +141,11 @@ class Register(APIView):
 class TemplatedResetForm(PasswordResetForm):
     """Django's reset form, but sending our editable ``password_reset`` email."""
 
+    def get_users(self, email):
+        # Django skips accounts without a password. Ours are people who were invited or
+        # joined with Google; the emailed link is how they set one.
+        return User.objects.filter(email__iexact=email, is_active=True)
+
     def send_mail(self, subject_template_name, email_template_name, context, from_email, to_email,
                   html_email_template_name=None):
         user = context['user']
@@ -183,6 +192,8 @@ class PasswordResetConfirm(APIView):
         if not form.is_valid():
             raise ValidationError({'password': _errors(form).get('new_password2') or _errors(form).get('new_password1')})
         form.save()
+        link = google_auth.take_pending_link(request)
+        google_auth.finish_link(link, user)
         login(request, user, backend='django.contrib.auth.backends.ModelBackend')
         return Response({'redirect': landing_for(user)})
 
@@ -204,6 +215,7 @@ class Profile(APIView):
             'first_name': u.first_name, 'last_name': u.last_name, 'email': u.email,
             'department': p.department_id, 'affiliation': p.affiliation, 'bio': clean_html(p.bio),
             'expertise_areas': p.expertise_areas, 'picture': pic,
+            'has_password': u.has_usable_password(), 'google_linked': bool(u.google_sub),
             'departments': list(Department.objects.order_by('name').values('id', 'name')),
         }
 
@@ -277,6 +289,8 @@ REVIEWS_VISIBLE = ('revision_requested', 'revised', 'approved', 'awaiting_paymen
 
 def author_status(sub):
     label, step = AUTHOR_STATUS.get(sub.status, (sub.get_status_display(), 1))
+    if sub.submission_fee_due:
+        label = 'Processing fee due'
     if sub.status == 'approved' and sub.requires_payment:
         label = 'Accepted, fee due'
     return label, step
@@ -286,7 +300,7 @@ def _fee(sub):
     from .. import paystack
     fee = sub.active_fee
     paid = sub.is_paid
-    pays = list(sub.payments.order_by('-created_at').values('status', 'created_at')[:1])
+    pays = list(sub.payments.filter(kind=Payment.PUBLICATION).order_by('-created_at').values('status', 'created_at')[:1])
     return {
         'amount': f'{fee.currency} {fee.amount:,.2f}' if fee else None,
         'settled': paid,
@@ -294,6 +308,38 @@ def _fee(sub):
         'last_status': pays[0]['status'] if pays else None,
         'pay_url': reverse('pay_submission', args=[sub.pk]),
     }
+
+
+def _processing_fee(sub):
+    from .. import paystack
+    rows = sub.submission_fee_payments
+    if not rows:
+        return None
+    due = sub.submission_fee_due
+    return {'amount': f'{rows[0].currency} {rows[0].amount:,.2f}', 'settled': any(p.status in Payment.SETTLED for p in rows),
+            'can_pay': bool(due) and paystack.is_configured(), 'pay_url': reverse('pay_submission', args=[sub.pk])}
+
+
+#: Log entries an author may see, in their words. Everything else (who reviews, what
+#: they recommended, internal notes) stays with the editors.
+TIMELINE = {
+    'Submission created': 'Submitted', 'Processing fee paid': 'Processing fee paid',
+    'Processing fee waived': 'Processing fee waived', 'Review copy prepared': 'Checked by the editors',
+    'Assigned to Reviewer': 'Sent to peer reviewers', 'Revision requested': 'Revisions requested',
+    'Revised document submitted': 'Your revision received', 'Submission approved': 'Accepted',
+    'Submission rejected': 'Not accepted', 'Publication fee paid': 'Publication fee paid',
+    'Publication fee waived': 'Publication fee waived', 'Sent to production': 'In production',
+    'Article published': 'Published',
+}
+
+
+def _timeline(sub):
+    out = [{'label': 'Submitted', 'at': sub.submitted_at}]
+    for action, at in sub.logs.order_by('timestamp', 'pk').values_list('action', 'timestamp'):
+        label = TIMELINE.get(action)
+        if label and label != 'Submitted' and label != out[-1]['label']:
+            out.append({'label': label, 'at': at})
+    return out
 
 
 def _reviews_for_author(sub):
@@ -322,11 +368,19 @@ def _revision_request(sub):
 def author_row(sub):
     label, step = author_status(sub)
     unread = sub.messages.filter(thread=SubmissionMessage.THREAD_AUTHOR, from_editor=True, is_read=False).count()
+    proof = author_proof(sub) if sub.status != 'published' else None
+    proof_waiting = bool(proof) and proof['status'] == 'sent'
+    if proof_waiting:
+        label = 'Proof to check'
+    fee_due = ('processing' if sub.submission_fee_due else
+               'publication' if sub.status in ('approved', 'awaiting_payment') and sub.requires_payment else None)
     return {
         'id': sub.pk, 'manuscript_id': sub.anonymized_identifier, 'title': sub.title,
         'journal': journal_tag(sub.journal), 'status': sub.status, 'status_label': label, 'step': step,
         'submitted_at': sub.submitted_at, 'updated_at': sub.updated_at,
-        'needs_action': sub.status == 'revision_requested' or (sub.status in ('approved', 'awaiting_payment') and sub.requires_payment),
+        'proof_waiting': proof_waiting,
+        'fee_due': fee_due,
+        'needs_action': bool(proof_waiting or sub.status == 'revision_requested' or fee_due),
         'unread_messages': unread,
     }
 
@@ -362,9 +416,8 @@ class AuthorSubmissions(APIView):
             DocumentVersion.objects.create(submission=sub, uploaded_by=request.user, document=sub.document,
                                            version_number=1, notes='Initial submission')
             _log(sub, request.user, 'Submission created', {'title': sub.title})
-        ctx = emails.submission_context(sub, request)
-        emails.send_templated_email('submission_received', [request.user.email], ctx, journal=journal)
-        emails.send_templated_email('editor_new_submission', emails.journal_editor_emails(journal), ctx, journal=journal)
+            request_submission_fee(sub)
+        announce_submission(sub, request)
         return Response(author_row(sub), status=201)
 
 
@@ -379,6 +432,7 @@ class SubmitOptions(APIView):
             out.append({
                 'id': j.pk, **journal_tag(j), 'tagline': j.tagline,
                 'fee': f'{fee.currency} {fee.amount:,.2f}' if fee and fee.is_active and fee.amount else None,
+                'submission_fee': f'{fee.currency} {fee.submission_charge:,.2f}' if fee and fee.submission_charge else None,
                 'checklist': [{'id': c.pk, 'text': c.text, 'help_text': c.help_text, 'required': c.required}
                               for c in j.checklist_items.all() if c.is_active],
             })
@@ -401,6 +455,8 @@ class AuthorSubmission(APIView):
             'reviews': _reviews_for_author(sub),
             'revision': _revision_request(sub),
             'fee': _fee(sub) if sub.active_fee else None,
+            'processing_fee': _processing_fee(sub), 'timeline': _timeline(sub),
+            'proof': author_proof(sub),
             'can_edit': sub.is_editable_by_author and sub.status != 'revision_requested',
             'article_url': (f'/articles/{sub.published_article_id}/'
                             if sub.status == 'published' and sub.published_article_id else None),
@@ -453,6 +509,14 @@ class AuthorRevise(AuthorSubmission):
         emails.send_templated_email('editor_revision_in', emails.journal_editor_emails(sub.journal), {
             **emails.submission_context(sub, request), 'author_notes': notes or '(none)'}, journal=sub.journal)
         return Response(self.detail(sub))
+
+
+class AuthorProof(AuthorSubmission):
+    """``{"decision": "approve" | "changes", "notes": ""}``"""
+    def post(self, request, pk):
+        sub = self.load(request, pk)
+        answer_proof(sub, request)
+        return Response(self.detail(self.load(request, pk)))
 
 
 class AuthorAnnotatedCopy(APIView):
@@ -524,6 +588,9 @@ def review_detail(a, *, guest=False):
         'annotated_name': a.amended_document.name.rsplit('/', 1)[-1] if a.amended_document else None,
         'files': [{'id': v.pk, 'number': v.version_number, 'uploaded_at': v.uploaded_at, 'url': dl(v)} for v in copies],
         'choices': [{'value': k, 'label': v} for k, v in REC_CHOICES],
+        'certificate_url': None if a.status != 'completed' else (
+            reverse('guest_certificate', args=[sub.pk, a.access_token]) if guest
+            else reverse('review_certificate', args=[a.pk])),
         'messages': messaging.message_rows(sub, key, viewer_is_editor=False),
     }
 

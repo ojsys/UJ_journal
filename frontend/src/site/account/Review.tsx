@@ -40,6 +40,7 @@ export default function ReviewPage({ guest = false }: { guest?: boolean }) {
             <h2 style={{ fontSize: 18 }}>Your review</h2>
             <span className="pill pill--neutral" style={{ alignSelf: 'flex-start' }}>{r.recommendation}</span>
             <RichView html={r.feedback} />
+            {r.certificate_url && <div><a className="btn btn--sm" href={r.certificate_url}>Download your reviewer certificate</a></div>}
             {r.annotated_name && <span className="small muted">Annotated file: {r.annotated_name}</span>}
           </section>
         ) : <ReviewForm r={r} base={base} onDone={(d) => qc.setQueryData(key, d)} />}
