@@ -28,7 +28,7 @@ export default function IssuePage() {
         <section className="card">
           <h3 style={{ marginBottom: 12 }}>Table of contents</h3>
           <div className="alist">
-            {articles.map((a) => <ArticleItem key={a.id} a={{ ...a, issue: null }} showJournal={false} showAbstract={false} />)}
+            {articles.map((a) => <ArticleItem key={a.id} a={{ ...a, issue: null, published_at: null }} showJournal={false} showAbstract={false} />)}
             {articles.length === 0 && <p className="muted">No articles in this issue yet.</p>}
           </div>
         </section>

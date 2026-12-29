@@ -309,6 +309,11 @@ class SampleArticleTests(TestCase):
         self.assertEqual(samples.count(), 6)
         a = samples.first()
         self.assertEqual(self.client.get(f'/articles/{a.pk}/pdf/').status_code, 200)
+        card = self.client.get('/api/v1/public/home/').json()['latest_articles'][0]
+        self.assertEqual([b['name'] for b in card['bylines']], card['authors'])
+        self.assertTrue(all(b['slug'] for b in card['bylines']))
+        self.assertTrue(card['issue']['is_published'])
+        self.assertIn('cite it. This', card['abstract'])    # paragraphs don't run together
         page = self.client.get(f'/articles/{a.pk}/')
         self.assertContains(page, 'noindex')
         self.assertNotContains(page, 'citation_title')

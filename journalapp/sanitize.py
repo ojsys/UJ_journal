@@ -137,7 +137,8 @@ def plain_text(value, limit=None):
     """One line of text with tags removed, for meta descriptions and excerpts."""
     from django.utils.html import strip_tags
     from django.utils.text import Truncator
-    text = ' '.join(_html.unescape(strip_tags(str(value or ''))).split())
+    spaced = _BREAK.sub(lambda m: f' {m.group(0)}', str(value or ''))    # or paragraphs run together
+    text = ' '.join(_html.unescape(strip_tags(spaced)).split())
     return Truncator(text).chars(limit) if limit else text
 
 

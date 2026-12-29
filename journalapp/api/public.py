@@ -62,13 +62,19 @@ def author_names(a):
     return [a.author.get_full_name() or 'Unknown author'] if a.author_id else []
 
 
+def bylines(a):
+    """Names with the slug of their author page; blank when they have no page."""
+    listed = [{'name': x.name, 'slug': citations.author_slug(x.name)} for x in a.authors.all()]
+    return listed or [{'name': n, 'slug': ''} for n in author_names(a)]
+
+
 def article_card(a):
     j = article_journal(a)
     return {
-        'id': a.pk, 'title': a.title, 'authors': author_names(a),
+        'id': a.pk, 'title': a.title, 'authors': author_names(a), 'bylines': bylines(a),
         'abstract': plain_text(a.abstract, 280),
         'journal': journal_tag(j),
-        'issue': {'id': a.issue_id, 'label': issue_label(a.issue)} if a.issue_id else None,
+        'issue': {'id': a.issue_id, 'label': issue_label(a.issue), 'is_published': a.issue.is_published} if a.issue_id else None,
         'pages': a.page_numbers, 'published_at': a.published_at, 'doi': a.doi,
         'has_pdf': bool(a.file),
     }
