@@ -128,7 +128,12 @@ def article_detail(request, pk):
         'abstract_url': request.build_absolute_uri(request.path),
     }
     ld = citations.json_ld(a, citation['authors'], j, citation['abstract_url'], pdf, plain_text(a.abstract, 5000))
-    return _shell(request, title=a.title, description=a.abstract, og_type='article', citation=citation, json_ld=ld,
+    if a.is_sample:
+        citation_tags, ld = None, ''
+    else:
+        citation_tags = citation
+    return _shell(request, title=a.title, description=a.abstract, og_type='article', citation=citation_tags, json_ld=ld,
+                  noindex=a.is_sample,
                   fallback=_fallback('article', article=a, journal=j, authors=citation['authors'],
                                      abstract=clean_html(a.abstract), pdf=pdf,
                                      references=citations.reference_list(a.extracted_citations)))

@@ -2,17 +2,20 @@
 import json
 import re
 
+from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
 from . import citations
 from .models import (
-    Article, ArticleAuthor, ArticleMetric, Assignment, GalleyProof, GuestReviewer, IndexingService, JournalFee,
-    ReviewCertificate, SiteSettings, Submission,
+    Article, ArticleAuthor, ArticleMetric, Assignment, GalleyProof, GuestReviewer, IndexingService, Issue, Journal,
+    JournalFee, ReviewCertificate, SiteSettings, Submission,
 )
 from .test_api import ApiTestCase
+
+User = get_user_model()
 
 
 def pdf(body=b'%PDF-1.4 proof'):
@@ -288,3 +291,33 @@ class CertificateTests(ApiTestCase):
         d = self.client.get(f'/api/v1/guest/review/{self.sub.pk}/tok9/').json()
         self.assertEqual(self.client.get(d['certificate_url']).status_code, 200)
         self.assertEqual(self.client.get(f'/guest-review/{self.sub.pk}/bad/certificate/').status_code, 404)
+
+
+class SampleArticleTests(TestCase):
+    def test_add_twice_then_clear(self):
+        from io import StringIO
+        from django.core.management import call_command
+        j = Journal.objects.get(slug='jjel')    # the three journals come from a migration
+        real = User.objects.create_user('real@t.ng', 'pw')
+        issues, users = set(Issue.objects.all()), set(User.objects.all())
+        issue = Issue.objects.create(journal=j, volume='1', number='1', year=2020, is_published=True)
+        mine = Article.objects.create(title='Real', abstract='x', content='', author=real, journal=j, issue=issue,
+                                      status='published', published_at=timezone.now())
+        run = lambda *a: call_command('sample_articles', *a, stdout=StringIO())
+        run(); run()
+        samples = Article.objects.filter(title__startswith='[Sample]')
+        self.assertEqual(samples.count(), 6)
+        a = samples.first()
+        self.assertEqual(self.client.get(f'/articles/{a.pk}/pdf/').status_code, 200)
+        page = self.client.get(f'/articles/{a.pk}/')
+        self.assertContains(page, 'noindex')
+        self.assertNotContains(page, 'citation_title')
+        self.assertContains(self.client.get(f'/articles/{mine.pk}/'), 'citation_title')
+        self.assertNotContains(self.client.get('/sitemap.xml'), f'/articles/{a.pk}/')
+        self.assertContains(self.client.get('/sitemap.xml'), f'/articles/{mine.pk}/')
+        path, storage = a.file.name, a.file.storage
+        run('--clear')
+        self.assertFalse(storage.exists(path))
+        self.assertEqual(list(Article.objects.all()), [mine])
+        self.assertEqual(set(Issue.objects.all()), issues | {issue})
+        self.assertEqual(set(User.objects.all()), users)

@@ -716,6 +716,12 @@ class Article(models.Model):
         return reverse('article_detail', kwargs={'pk': self.pk})
 
     @property
+    def is_sample(self):
+        """Test content, kept out of search engines and Google Scholar. The demo
+        commands use ``.invalid`` addresses, which no real author can have."""
+        return self.author.email.endswith('.invalid')
+
+    @property
     def page_numbers(self):
         """Return formatted page numbers"""
         if self.page_start and self.page_end:

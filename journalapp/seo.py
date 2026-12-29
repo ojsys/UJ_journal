@@ -26,10 +26,12 @@ def sitemap(request):
                  for n in ('journal_home', 'journal_issues', 'journal_board', 'journal_fees')]
     for p in JournalPage.objects.filter(is_published=True, journal__is_active=True).select_related('journal'):
         rows.append((reverse('journal_page', args=[p.journal.slug, p.slug]), p.updated_at))
-    for i in Issue.objects.filter(is_published=True, journal__is_active=True).select_related('journal'):
+    for i in (Issue.objects.filter(is_published=True, journal__is_active=True).exclude(volume='0')
+              .select_related('journal')):
         rows.append((reverse('issue_detail', args=[i.journal.slug, i.pk]), None))
     for pk, updated in published_articles().filter(
-            Q(issue__isnull=True) | Q(issue__is_published=True)).order_by('-published_at').values_list('pk', 'updated_at'):
+            Q(issue__isnull=True) | Q(issue__is_published=True)).exclude(
+            author__email__endswith='.invalid').order_by('-published_at').values_list('pk', 'updated_at'):
         rows.append((reverse('article_detail', args=[pk]), updated))
     body = ''.join(
         f'<url><loc>{escape(request.build_absolute_uri(u))}</loc>'
