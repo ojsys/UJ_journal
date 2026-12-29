@@ -7,6 +7,10 @@ The folder holds ``issue.json`` plus the files it names: one PDF per article and
 optionally, the cover and the whole issue as one PDF. The issue comes in as a
 draft that only the console shows, so an editor can check it first.
 
+``issue.json`` may also have a ``journal_setup`` with the journal's publisher and
+contact email, its editorial board and its pages. Those are public straight away,
+but only fill gaps: whatever the journal already has is kept and reported.
+
 Safe to run again: articles are matched by title within the issue, so nothing is
 duplicated and nothing already there is changed. Authors are never emailed.
 """
@@ -21,7 +25,10 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.html import escape
 
-from journalapp.models import Article, ArticleAuthor, ArticleCategory, Issue, Journal
+from journalapp.models import (
+    Article, ArticleAuthor, ArticleCategory, EditorialBoardMember, Issue, Journal, JournalPage,
+)
+from journalapp.sanitize import clean_html
 
 
 class Command(BaseCommand):
@@ -84,17 +91,55 @@ class Command(BaseCommand):
                     for n, x in enumerate(row['authors'])])
                 self._attach(a.file, path(row['pdf']))
                 added += 1
+            notes = self._set_up(journal, data.get('journal_setup') or {})
             if publish:
                 issue.articles.filter(status='accepted').update(status='published')
                 issue.is_published = True
                 issue.save(update_fields=['is_published'])
         total = issue.articles.count()
         self.stdout.write(self.style.SUCCESS(f'{issue}: added {added} articles, {total} in total.'))
+        for note in notes:
+            self.stdout.write(note)
         if issue.is_published:
             self.stdout.write(f'Public at /journals/{journal.slug}/issues/{issue.pk}/')
         else:
             self.stdout.write('It is a hidden draft. Check it in the console under Volumes & issues, then publish it there '
                               'or run this again with --publish.')
+
+    @staticmethod
+    def _set_up(journal, setup):
+        """Fill in what the journal lacks. Returns a line on each thing added or kept."""
+        notes, changed = [], []
+        for field in ('published_by', 'contact_email'):
+            value, current = setup.get(field), getattr(journal, field)
+            if not value or current == value:
+                continue
+            label = {'published_by': 'publisher', 'contact_email': 'contact email'}[field]
+            if current:
+                notes.append(f'Kept the {label} already set: {current} (the folder has {value})')
+            else:
+                setattr(journal, field, value)
+                changed.append(field)
+                notes.append(f'Set the {label}: {value}')
+        if changed:
+            journal.save(update_fields=changed)
+        board = setup.get('board') or []
+        have = set(journal.board_members.values_list('name', flat=True))
+        if board and not have:
+            EditorialBoardMember.objects.bulk_create(
+                [EditorialBoardMember(journal=journal, order=n, **row) for n, row in enumerate(board)])
+            notes.append(f'Added {len(board)} editorial board members.')
+        elif have and have != {row['name'] for row in board} and board:
+            notes.append(f'Kept the editorial board already there ({len(have)} people). To use the one in the folder, '
+                         'remove them in the console and run this again.')
+        for n, row in enumerate(setup.get('pages') or [], 1):
+            page, new = JournalPage.objects.get_or_create(journal=journal, slug=row['slug'], defaults={
+                'title': row['title'], 'content': clean_html(row['content']), 'order': n})
+            if new:
+                notes.append(f'Added the page "{page.title}".')
+            elif page.content != clean_html(row['content']):
+                notes.append(f'Kept the page "{page.title}" already there.')
+        return notes
 
     @staticmethod
     def _attach(field, source, prefix=''):

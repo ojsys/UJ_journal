@@ -382,3 +382,36 @@ class ImportIssueTests(ApiTestCase):
         issue = self.run_import('--publish')
         self.assertTrue(issue.is_published)
         self.assertEqual(issue.articles.filter(status='published').count(), 3)
+
+    def test_journal_setup_only_fills_gaps(self):
+        import json
+        from io import StringIO
+        from django.core.management import call_command
+        path = self.dir / 'issue.json'
+        data = json.loads(path.read_text())
+        data['journal_setup'] = {
+            'published_by': 'Faculty of Arts', 'contact_email': 'new@t.ng',
+            'board': [{'name': 'Ada Eze', 'position': 'Editor', 'board_role': 'editor_in_chief'}, {'name': 'Bo Ali', 'position': 'Member'}],
+            'pages': [{'title': 'Guide', 'slug': 'guide', 'content': '<p>Hi<script>x</script></p>'}]}
+        path.write_text(json.dumps(data))
+        j = Journal.objects.get(slug='jjel')
+        j.board_members.all().delete()
+        Journal.objects.filter(pk=j.pk).update(published_by='', contact_email='old@t.ng')
+
+        def run():
+            out = StringIO()
+            call_command('import_issue', str(self.dir), stdout=out)
+            j.refresh_from_db()
+            return out.getvalue()
+        out = run()
+        self.assertEqual((j.published_by, j.contact_email), ('Faculty of Arts', 'old@t.ng'))
+        self.assertIn('Kept the contact email already set: old@t.ng', out)
+        self.assertEqual(list(j.board_members.order_by('order').values_list('name', flat=True)), ['Ada Eze', 'Bo Ali'])
+        self.assertNotIn('<script', j.pages.get(slug='guide').content)
+        j.board_members.filter(name='Bo Ali').delete()
+        j.pages.filter(slug='guide').update(content='<p>Edited</p>')
+        out = run()
+        self.assertIn('Kept the editorial board', out)
+        self.assertIn('Kept the page', out)
+        self.assertEqual(j.board_members.count(), 1)
+        self.assertEqual(j.pages.get(slug='guide').content, '<p>Edited</p>')
