@@ -15,6 +15,7 @@ from django.views.decorators.csrf import ensure_csrf_cookie
 
 from . import citations
 from .api.public import (
+    in_page_order,
     article_journal, author_data, author_names, get_journal, issue_label, published_articles,
 )
 from .models import Issue, Journal, JournalPage, SitePage, SiteSettings
@@ -92,7 +93,7 @@ def journal_issues(request, slug):
 def issue_detail(request, slug, pk):
     j = get_journal(slug)
     i = get_object_or_404(Issue, pk=pk, journal=j, is_published=True)
-    arts = i.articles.filter(status='published').order_by('page_start', 'title')
+    arts = in_page_order(i.articles.filter(status='published'))
     label = issue_label(i)
     return _shell(request, title=f'{label} · {j.short_name}', description=i.description or f'{j.name}, {label}.',
                   image=_img(i.cover_image),

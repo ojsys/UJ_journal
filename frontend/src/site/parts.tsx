@@ -1,21 +1,52 @@
+import type { ReactNode } from 'react'
 import { Link } from 'react-router'
 import { ErrorNote, Skeleton } from '../components/ui'
 import { formatLongDate, isNotFound } from './hooks'
 import NotFound from './pages/NotFound'
 import type { ArticleCard, IndexingService, IssueCard, JournalCard, Stats } from './types'
 
+const BYLINE_MAX = 6
+
+function Byline({ people }: { people: ArticleCard['bylines'] }) {
+  if (people.length === 0) return null
+  const shown = people.length > BYLINE_MAX ? people.slice(0, BYLINE_MAX - 1) : people
+  const more = people.length - shown.length
+  return (
+    <p className="aitem__by"><span className="sr-only">By </span>
+      {shown.map((p, i) => (
+        <span key={i}>{i > 0 && ', '}{p.slug ? <Link to={`/authors/${p.slug}`}>{p.name}</Link> : p.name}</span>
+      ))}
+      {more > 0 && ` and ${more} more`}
+    </p>
+  )
+}
+
 export function ArticleItem({ a, showJournal = true, showAbstract = true }: { a: ArticleCard; showJournal?: boolean; showAbstract?: boolean }) {
+  const j = a.journal
+  const facts: [string, ReactNode][] = []
+  if (showJournal && j) {
+    facts.push(['Journal', (
+      <Link to={`/journals/${j.slug}`} style={{ color: j.color, fontWeight: 600 }}>
+        <span className="aitem__long">{j.name}</span><span className="aitem__short">{j.short_name}</span>
+      </Link>
+    )])
+  }
+  if (a.issue) facts.push(['Issue', j && a.issue.is_published ? <Link to={`/journals/${j.slug}/issues/${a.issue.id}`}>{a.issue.label}</Link> : a.issue.label])
+  if (a.pages) facts.push(['Pages', a.pages.replace('-', '–')])
+  if (a.published_at) facts.push(['Published', formatLongDate(a.published_at)])
   return (
     <article className="aitem">
-      <Link className="aitem__title" to={`/articles/${a.id}`}>{a.title}</Link>
-      <div className="aitem__meta">
-        <span>{a.authors.join(', ')}</span>
-        {showJournal && a.journal && <span style={{ color: a.journal.color, fontWeight: 600 }}>{a.journal.short_name}</span>}
-        {a.issue && <span>{a.issue.label}</span>}
-        {a.pages && <span>pp. {a.pages}</span>}
-        {a.published_at && <span>{formatLongDate(a.published_at)}</span>}
+      <div className="aitem__head">
+        <h3 className="aitem__title"><Link to={`/articles/${a.id}`}>{a.title}</Link></h3>
+        <Byline people={a.bylines} />
       </div>
-      {showAbstract && a.abstract && <p className="aitem__abs">{a.abstract}</p>}
+      {facts.length > 0 && <dl className="aitem__facts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
+      {((showAbstract && a.abstract) || a.has_pdf) && (
+        <div className="aitem__body">
+          {showAbstract && a.abstract && <p className="aitem__abs">{a.abstract}</p>}
+          {a.has_pdf && <a className="aitem__pdf" href={`/articles/${a.id}/pdf/`}>Download PDF<span className="sr-only">: {a.title}</span></a>}
+        </div>
+      )}
     </article>
   )
 }

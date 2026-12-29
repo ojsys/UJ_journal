@@ -309,6 +309,11 @@ class SampleArticleTests(TestCase):
         self.assertEqual(samples.count(), 6)
         a = samples.first()
         self.assertEqual(self.client.get(f'/articles/{a.pk}/pdf/').status_code, 200)
+        card = self.client.get('/api/v1/public/home/').json()['latest_articles'][0]
+        self.assertEqual([b['name'] for b in card['bylines']], card['authors'])
+        self.assertTrue(all(b['slug'] for b in card['bylines']))
+        self.assertTrue(card['issue']['is_published'])
+        self.assertIn('cite it. This', card['abstract'])    # paragraphs don't run together
         page = self.client.get(f'/articles/{a.pk}/')
         self.assertContains(page, 'noindex')
         self.assertNotContains(page, 'citation_title')
@@ -321,3 +326,92 @@ class SampleArticleTests(TestCase):
         self.assertEqual(list(Article.objects.all()), [mine])
         self.assertEqual(set(Issue.objects.all()), issues | {issue})
         self.assertEqual(set(User.objects.all()), users)
+
+
+class ImportIssueTests(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        import json
+        import tempfile
+        from pathlib import Path
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = Path(self.tmp.name)
+        self.boss = User.objects.create_superuser('boss@t.ng', 'pw')
+        rows = [{'title': f'Paper {p}', 'section': 'Stylistics', 'page_start': p, 'page_end': p, 'pdf': f'{p}.pdf',
+                 'authors': [{'name': 'Ada Eze', 'affiliation': 'Jos', 'email': 'ada@t.ng'}], 'keywords': 'a, b',
+                 'abstract': 'Less < more', 'references': ['One.', 'Two.']} for p in ('108', '20', '1')]
+        for r in rows:
+            (self.dir / r['pdf']).write_bytes(b'%PDF-1.4 x')
+        (self.dir / 'issue.json').write_text(json.dumps({
+            'journal': 'jjel', 'volume': '94', 'number': '1', 'year': 2021, 'published_date': '2021-06-30', 'articles': rows}))
+
+    def run_import(self, *args):
+        from io import StringIO
+        from django.core.management import call_command
+        call_command('import_issue', str(self.dir), *args, stdout=StringIO())
+        return Issue.objects.get(journal__slug='jjel', volume='94')
+
+    def test_draft_is_hidden_then_published_quietly_in_page_order(self):
+        issue = self.run_import()
+        self.assertEqual(self.run_import().articles.count(), 3)     # running it twice adds nothing
+        url = f'/api/v1/public/journals/jjel/issues/{issue.pk}/'
+        a = issue.articles.get(title='Paper 1')
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.get(f'/api/v1/public/articles/{a.pk}/').status_code, 404)
+        self.client.force_login(self.boss)
+        mail.outbox.clear()
+        self.assertEqual(self.client.post(f'/api/v1/issues/{issue.pk}/publish/').status_code, 200)
+        self.assertEqual(mail.outbox, [])
+        self.client.logout()
+        data = self.client.get(url).json()
+        self.assertEqual([x['title'] for x in data['articles']], ['Paper 1', 'Paper 20', 'Paper 108'])
+        self.assertEqual(data['issue']['published_date'], '2021-06-30')
+        page = self.client.get(f'/api/v1/public/articles/{a.pk}/').json()
+        self.assertEqual((page['published_at'][:10], page['references']), ('2021-06-30', ['One.', 'Two.']))
+        self.assertIn('Less &lt; more', page['abstract_html'])
+        self.assertNotIn('ada@t.ng', str(page))
+
+    def test_publish_flag_and_missing_file(self):
+        from django.core.management.base import CommandError
+        (self.dir / '20.pdf').unlink()
+        with self.assertRaises(CommandError):
+            self.run_import()
+        self.assertFalse(Issue.objects.filter(volume='94').exists())
+        (self.dir / '20.pdf').write_bytes(b'%PDF-1.4 x')
+        issue = self.run_import('--publish')
+        self.assertTrue(issue.is_published)
+        self.assertEqual(issue.articles.filter(status='published').count(), 3)
+
+    def test_journal_setup_only_fills_gaps(self):
+        import json
+        from io import StringIO
+        from django.core.management import call_command
+        path = self.dir / 'issue.json'
+        data = json.loads(path.read_text())
+        data['journal_setup'] = {
+            'published_by': 'Faculty of Arts', 'contact_email': 'new@t.ng',
+            'board': [{'name': 'Ada Eze', 'position': 'Editor', 'board_role': 'editor_in_chief'}, {'name': 'Bo Ali', 'position': 'Member'}],
+            'pages': [{'title': 'Guide', 'slug': 'guide', 'content': '<p>Hi<script>x</script></p>'}]}
+        path.write_text(json.dumps(data))
+        j = Journal.objects.get(slug='jjel')
+        j.board_members.all().delete()
+        Journal.objects.filter(pk=j.pk).update(published_by='', contact_email='old@t.ng')
+
+        def run():
+            out = StringIO()
+            call_command('import_issue', str(self.dir), stdout=out)
+            j.refresh_from_db()
+            return out.getvalue()
+        out = run()
+        self.assertEqual((j.published_by, j.contact_email), ('Faculty of Arts', 'old@t.ng'))
+        self.assertIn('Kept the contact email already set: old@t.ng', out)
+        self.assertEqual(list(j.board_members.order_by('order').values_list('name', flat=True)), ['Ada Eze', 'Bo Ali'])
+        self.assertNotIn('<script', j.pages.get(slug='guide').content)
+        j.board_members.filter(name='Bo Ali').delete()
+        j.pages.filter(slug='guide').update(content='<p>Edited</p>')
+        out = run()
+        self.assertIn('Kept the editorial board', out)
+        self.assertIn('Kept the page', out)
+        self.assertEqual(j.board_members.count(), 1)
+        self.assertEqual(j.pages.get(slug='guide').content, '<p>Edited</p>')

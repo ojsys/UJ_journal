@@ -19,8 +19,8 @@ export interface JournalCard extends JournalTag {
 }
 
 export interface ArticleCard {
-  id: number; title: string; authors: string[]; abstract: string
-  journal: JournalTag | null; issue: { id: number; label: string } | null
+  id: number; title: string; authors: string[]; bylines: { name: string; slug: string }[]; abstract: string
+  journal: JournalTag | null; issue: { id: number; label: string; is_published: boolean } | null
   pages: string; published_at: string | null; has_pdf: boolean; doi: string; views?: number
 }
 

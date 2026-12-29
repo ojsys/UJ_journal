@@ -62,13 +62,24 @@ def author_names(a):
     return [a.author.get_full_name() or 'Unknown author'] if a.author_id else []
 
 
+def bylines(a):
+    """Names with the slug of their author page; blank when they have no page."""
+    listed = [{'name': x.name, 'slug': citations.author_slug(x.name)} for x in a.authors.all()]
+    return listed or [{'name': n, 'slug': ''} for n in author_names(a)]
+
+
+def in_page_order(articles):
+    """Contents-page order. Page numbers are stored as text, where 108 sorts before 20."""
+    return sorted(articles, key=lambda a: (int(a.page_start) if a.page_start.isdecimal() else 10 ** 6, a.title))
+
+
 def article_card(a):
     j = article_journal(a)
     return {
-        'id': a.pk, 'title': a.title, 'authors': author_names(a),
+        'id': a.pk, 'title': a.title, 'authors': author_names(a), 'bylines': bylines(a),
         'abstract': plain_text(a.abstract, 280),
         'journal': journal_tag(j),
-        'issue': {'id': a.issue_id, 'label': issue_label(a.issue)} if a.issue_id else None,
+        'issue': {'id': a.issue_id, 'label': issue_label(a.issue), 'is_published': a.issue.is_published} if a.issue_id else None,
         'pages': a.page_numbers, 'published_at': a.published_at, 'doi': a.doi,
         'has_pdf': bool(a.file),
     }
@@ -305,8 +316,8 @@ class IssueDetail(PublicView):
     def get(self, request, slug, pk):
         j = get_journal(slug)
         i = get_object_or_404(Issue, pk=pk, journal=j, is_published=True)
-        arts = (i.articles.filter(status='published').select_related('journal', 'issue__journal', 'author')
-                .prefetch_related('authors').order_by('page_start', 'title'))
+        arts = in_page_order(i.articles.filter(status='published').select_related('journal', 'issue__journal', 'author')
+                             .prefetch_related('authors'))
         return Response({
             'journal': {**journal_tag(j), 'pages': nav_pages(j)},
             'issue': {**issue_card(i, len(arts)), 'description_html': clean_html(i.description)},
