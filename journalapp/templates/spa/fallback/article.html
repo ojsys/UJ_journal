@@ -4,4 +4,4 @@
 <h2>Abstract</h2>{{ abstract|safe }}
 {% if article.keywords %}<p>Keywords: {{ article.keywords }}</p>{% endif %}
 {% if article.doi %}<p>DOI: <a href="https://doi.org/{{ article.doi }}">{{ article.doi }}</a></p>{% endif %}
-{% if pdf %}<p><a href="{{ pdf }}">Download PDF</a></p>{% endif %}</article></main>
+{% if pdf %}<p><a href="{{ pdf }}">Download PDF</a></p>{% endif %}{% if references %}<h2>References</h2><ol>{% for r in references %}<li>{{ r }}</li>{% endfor %}</ol>{% endif %}</article></main>

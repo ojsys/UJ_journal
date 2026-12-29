@@ -5,7 +5,8 @@ from .models import (
     Journal, Issue, EditorialBoardMember, JournalPage,
     Rubric, Submission, Assignment, SubmissionMessage,
     DocumentVersion, SubmissionLog, JournalRole, ChecklistItem, ChecklistResponse,
-    ReviewRound, ReviewerApplication, JournalFee, Payment
+    ReviewRound, ReviewerApplication, JournalFee, Payment, SitePage,
+    IndexingService, GalleyProof, ReviewCertificate
 )
 
 
@@ -286,15 +287,15 @@ class ReviewRoundAdmin(admin.ModelAdmin):
 
 @admin.register(JournalFee)
 class JournalFeeAdmin(admin.ModelAdmin):
-    list_display = ('journal', 'amount', 'currency', 'is_active', 'updated_at')
+    list_display = ('journal', 'submission_amount', 'submission_active', 'amount', 'is_active', 'currency', 'updated_at')
     list_filter = ('is_active', 'currency')
     search_fields = ('journal__name',)
 
 
 @admin.register(Payment)
 class PaymentAdmin(admin.ModelAdmin):
-    list_display = ('reference', 'submission', 'author', 'amount', 'currency', 'status', 'paid_at')
-    list_filter = ('status', 'currency', 'created_at')
+    list_display = ('reference', 'submission', 'author', 'kind', 'amount', 'currency', 'status', 'paid_at')
+    list_filter = ('kind', 'status', 'currency', 'created_at')
     search_fields = ('reference', 'paystack_reference', 'author__email', 'submission__title')
     readonly_fields = ('reference', 'paystack_reference', 'raw_response', 'paid_at',
                        'created_at', 'updated_at')
@@ -324,3 +325,33 @@ class SubmissionLogAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False  # Logs should not be edited
+
+
+@admin.register(IndexingService)
+class IndexingServiceAdmin(admin.ModelAdmin):
+    list_display = ('name', 'journal', 'url', 'order', 'is_active')
+    list_filter = ('journal', 'is_active')
+
+
+@admin.register(GalleyProof)
+class GalleyProofAdmin(admin.ModelAdmin):
+    list_display = ('article', 'status', 'sent_by', 'sent_at', 'responded_at')
+    list_filter = ('status',)
+    raw_id_fields = ('article', 'sent_by')
+
+
+@admin.register(ReviewCertificate)
+class ReviewCertificateAdmin(admin.ModelAdmin):
+    list_display = ('code', 'reviewer_name', 'issued_at')
+    search_fields = ('code', 'reviewer_name')
+    raw_id_fields = ('assignment',)
+
+
+@admin.register(SitePage)
+class SitePageAdmin(admin.ModelAdmin):
+    list_display = ('title', 'slug', 'is_published', 'show_in_footer', 'updated_at')
+
+
+# The Django admin is for site owners (superusers) only. Everyone else, including
+# console "super admins" (is_staff), works in /console/.
+admin.site.has_permission = lambda request: request.user.is_active and request.user.is_superuser

@@ -5,6 +5,8 @@ from . import views
 from . import submission_views
 from . import payment_views
 from . import journal_views
+from . import certificates, google_auth, seo
+from .api.proofs import download_proof
 
 urlpatterns = [
     path('', site_pages.home, name='home'),
@@ -28,6 +30,8 @@ urlpatterns = [
     path('journals/<slug:slug>/editorial-board/', site_pages.journal_board, name='journal_board'),
     path('journals/<slug:slug>/issues/', site_pages.journal_issues, name='journal_issues'),
     path('journals/<slug:slug>/issues/<int:pk>/', site_pages.issue_detail, name='issue_detail'),
+    path('journals/<slug:slug>/current-issue/', site_pages.current_issue, name='current_issue'),
+    path('journals/<slug:slug>/fees/', site_pages.journal_fees, name='journal_fees'),
     path('journals/<slug:slug>/submit/', journal_views.journal_submit, name='journal_submit'),
     path('journals/<slug:slug>/p/<slug:page_slug>/', site_pages.journal_page, name='journal_page'),
 
@@ -58,6 +62,18 @@ urlpatterns = [
     # the journal's own /journals/<slug>/issues/ space; issues are created and
     # edited from the journal management hub, not a separate admin section.
     path('archives/', site_pages.archives, name='all_issues'),
+    path('authors/<slug:slug>/', site_pages.author_page, name='author_page'),
+    path('about/', site_pages.site_page, {'slug': 'about'}, name='about'),
+    path('p/<slug:slug>/', site_pages.site_page, name='site_page'),
+    path('contact/', site_pages.contact, name='contact'),
+    path('auth/google/', google_auth.start, name='google_start'),
+    path('auth/google/callback/', google_auth.callback, name='google_callback'),
+    path('for-editors/', site_pages.for_editors, name='for_editors'),
+    path('verify-certificate/', site_pages.verify_certificate, name='verify_certificate'),
+    path('assignments/<int:pk>/certificate/', certificates.review_certificate, name='review_certificate'),
+    path('proofs/<int:pk>/', download_proof, name='download_proof'),
+    path('robots.txt', seo.robots_txt, name='robots_txt'),
+    path('sitemap.xml', seo.sitemap, name='sitemap'),
     
     # Password reset URLs
     path('password-reset/', site_pages.signed_out_page, name='password_reset'),
@@ -121,7 +137,7 @@ urlpatterns = [
     path('manage/journals/<int:pk>/checklist/<int:item_id>/delete/', to_console('journals/{pk}?section=checklist'), name='checklist_item_delete'),
 
     # Journal publication fee
-    path('manage/journals/<int:pk>/fee/', to_console('settings'), name='journal_fee'),
+    path('manage/journals/<int:pk>/fee/', to_console('fees'), name='journal_fee'),
 
     # Payments (publication fee)
     path('manage/submissions/<int:pk>/request-payment/', to_console('submissions/{pk}'), name='request_payment'),
@@ -166,6 +182,7 @@ urlpatterns = [
     # Guest Review Access URLs (No Login Required)
     # ============================================================================
     path('guest-review/<uuid:token>/', site_pages.guest_page, name='guest_review_access'),
+    path('guest-review/<int:submission_id>/<str:access_token>/certificate/', certificates.guest_certificate, name='guest_certificate'),
     path('guest-review/<int:submission_id>/<str:access_token>/', site_pages.guest_page, name='guest_work_on_submission'),
     path('guest-review/<int:submission_id>/<str:access_token>/submitted/', site_pages.guest_page, name='guest_feedback_submitted'),
     path('guest-review/download/<int:version_id>/<str:access_token>/', submission_views.guest_download_document, name='guest_download_document'),

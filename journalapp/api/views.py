@@ -182,6 +182,13 @@ class IssuePublish(APIView):
                 f"{len(blocking)} article(s) are drafts or missing a PDF: "
                 + "; ".join(a.title for a in blocking[:3])
             )
+        from .proofs import publish_blockers
+        waiting = publish_blockers(articles)
+        if waiting:
+            raise ValidationError(
+                f"{len(waiting)} article(s) are waiting for the author to approve the proof: "
+                + "; ".join(a.title for a in waiting[:3])
+            )
         now = timezone.now()
         newly = []
         with transaction.atomic():
@@ -357,6 +364,12 @@ class UserDetail(generics.RetrieveAPIView):
     queryset = User.objects.prefetch_related('journal_roles__journal')
 
 
+def _protect_owner(request, user):
+    """Site owners (superusers) run the Django admin; console admins can't change them."""
+    if user.is_superuser and not request.user.is_superuser:
+        raise PermissionDenied('Only a site owner can change another owner’s account.')
+
+
 class UserRolesUpdate(APIView):
     permission_classes = (IsAuthenticated, IsSiteAdmin)
 
@@ -367,10 +380,13 @@ class UserRolesUpdate(APIView):
         data = ser.validated_data
         if user == request.user and not data['is_super_admin']:
             raise ValidationError("You can't remove your own super admin access.")
+        _protect_owner(request, user)
+        if user.is_superuser and not data['is_super_admin']:
+            raise ValidationError('This is a site owner. Remove owner access in the Django admin first.')
         wanted = {(r['journal'].pk, r['role']) for r in data['roles']}
         with transaction.atomic():
-            user.is_staff = user.is_superuser = data['is_super_admin']
-            user.save(update_fields=['is_staff', 'is_superuser'])
+            user.is_staff = data['is_super_admin']      # the console only; never the Django admin
+            user.save(update_fields=['is_staff'])
             existing = {(r.journal_id, r.role): r for r in user.journal_roles.all()}
             for key, role in existing.items():
                 if key not in wanted:
@@ -444,6 +460,7 @@ class UserSetActive(APIView):
     def post(self, request, pk):
         user = get_object_or_404(User, pk=pk)
         active = bool(request.data.get('is_active'))
+        _protect_owner(request, user)
         if user == request.user and not active:
             raise ValidationError("You can't deactivate your own account.")
         user.is_active = active

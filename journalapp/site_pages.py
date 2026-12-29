@@ -13,15 +13,16 @@ from django.template.loader import render_to_string
 from django.urls import reverse
 from django.views.decorators.csrf import ensure_csrf_cookie
 
+from . import citations
 from .api.public import (
-    article_journal, author_names, get_journal, issue_label, published_articles,
+    article_journal, author_data, author_names, get_journal, issue_label, published_articles,
 )
-from .models import Issue, Journal, JournalPage, SiteSettings
+from .models import Issue, Journal, JournalPage, SitePage, SiteSettings
 from .sanitize import clean_html, plain_text
 
 
 def _shell(request, *, title=None, description='', og_type='website', image=None,
-           citation=None, fallback='', status=200, noindex=False):
+           citation=None, json_ld='', fallback='', status=200, noindex=False):
     s = SiteSettings.load()
     site_title = s.site_title or 'Jos eJournals'
     return render(request, 'spa/index.html', {
@@ -34,7 +35,7 @@ def _shell(request, *, title=None, description='', og_type='website', image=None
             'og_type': og_type, 'image': request.build_absolute_uri(image) if image else None,
             'site_name': site_title, 'noindex': noindex,
         },
-        'citation': citation,
+        'citation': citation, 'json_ld': json_ld,
         'fallback': fallback,
     }, status=status)
 
@@ -126,9 +127,58 @@ def article_detail(request, pk):
         'keywords': a.keywords, 'pdf_url': pdf,
         'abstract_url': request.build_absolute_uri(request.path),
     }
-    return _shell(request, title=a.title, description=a.abstract, og_type='article', citation=citation,
+    ld = citations.json_ld(a, citation['authors'], j, citation['abstract_url'], pdf, plain_text(a.abstract, 5000))
+    return _shell(request, title=a.title, description=a.abstract, og_type='article', citation=citation, json_ld=ld,
                   fallback=_fallback('article', article=a, journal=j, authors=citation['authors'],
-                                     abstract=clean_html(a.abstract), pdf=pdf))
+                                     abstract=clean_html(a.abstract), pdf=pdf,
+                                     references=citations.reference_list(a.extracted_citations)))
+
+
+def current_issue(request, slug):
+    """A link that always opens the newest issue."""
+    from django.shortcuts import redirect
+    j = get_journal(slug)
+    latest = j.issues.filter(is_published=True).first()
+    return redirect('issue_detail', slug=j.slug, pk=latest.pk) if latest else redirect('journal_issues', slug=j.slug)
+
+
+@ensure_csrf_cookie
+def journal_fees(request, slug):
+    j = get_journal(slug)
+    return _shell(request, title=f'Fees · {j.short_name}', description=f'What {j.name} charges authors, and when.')
+
+
+@ensure_csrf_cookie
+def author_page(request, slug):
+    data = author_data(slug)
+    if data is None:
+        from django.http import Http404
+        raise Http404
+    return _shell(request, title=data['name'], description=f"Articles by {data['name']}.",
+                  fallback=_fallback('author', author=data))
+
+
+@ensure_csrf_cookie
+def site_page(request, slug):
+    p = get_object_or_404(SitePage, slug=slug, is_published=True)
+    body = clean_html(p.content)
+    return _shell(request, title=p.title, description=body, fallback=_fallback('page', journal=None, title=p.title, body=body))
+
+
+@ensure_csrf_cookie
+def contact(request):
+    return _shell(request, title='Contact us', description='How to reach the editorial offices.')
+
+
+@ensure_csrf_cookie
+def for_editors(request):
+    return _shell(request, title='Help for editors', description='How manuscripts move from submission to publication.')
+
+
+@ensure_csrf_cookie
+def verify_certificate(request):
+    return _shell(request, title='Verify a reviewer certificate', noindex=bool(request.GET),
+                  description='Check that a peer-review certificate issued by one of our journals is genuine.')
 
 
 @ensure_csrf_cookie

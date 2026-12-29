@@ -1,10 +1,10 @@
 """Site settings screen (super admins), plus the articles CSV export."""
 import csv
+import re
 
 from django.conf import settings
 from django.db.models import Q, Sum
 from django.http import HttpResponse
-from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework import serializers
@@ -13,7 +13,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from ..models import Article, ArticleMetric, Journal, JournalFee, SiteSettings
+from .. import google_auth
+from ..models import Article, ArticleMetric, Journal, SiteSettings
 from .permissions import IsSiteAdmin
 
 MAX_IMAGE = 2 * 1024 * 1024
@@ -30,6 +31,8 @@ class SiteSettingsSerializer(serializers.ModelSerializer):
             'postal_address', 'footer_text', 'show_call_for_papers', 'call_for_papers_text', 'maintenance_mode',
             'manuscript_id_style', 'reviewers_per_manuscript', 'review_days', 'revision_days',
             'max_active_reviews', 'accept_reviewer_applications', 'email_sender_name',
+            'require_min_reviews', 'require_proof_approval', 'google_sign_in', 'analytics_id',
+            'facebook_url', 'twitter_url', 'instagram_url', 'linkedin_url',
         )
         extra_kwargs = {
             'site_title': {'max_length': 100},
@@ -42,6 +45,12 @@ class SiteSettingsSerializer(serializers.ModelSerializer):
     def _image(self, value):
         if value and value.size > MAX_IMAGE:
             raise ValidationError('Images must be 2 MB or smaller.')
+        return value
+
+    def validate_analytics_id(self, value):
+        value = value.strip().upper()
+        if value and not re.fullmatch(r'G-[A-Z0-9]{4,20}', value):
+            raise ValidationError('Enter a measurement ID like G-AB12CD34EF, or leave it empty.')
         return value
 
     validate_logo = _image
@@ -63,14 +72,6 @@ def _status(request):
     mode = 'live' if secret.startswith('sk_live') else 'test' if secret.startswith('sk_test') else None
     backend = settings.EMAIL_BACKEND.rsplit('.', 2)[-2]
     host = getattr(settings, 'EMAIL_HOST', '') if backend == 'smtp' else ''
-    fees = []
-    for j in Journal.objects.order_by('name'):
-        fee = JournalFee.objects.filter(journal=j).first()
-        fees.append({
-            'journal': j.pk, 'short_name': j.short_name, 'name': j.name, 'color': j.color,
-            'amount': str(fee.amount) if fee else '0.00', 'currency': fee.currency if fee else 'NGN',
-            'is_active': bool(fee and fee.is_active),
-        })
     views = ArticleMetric.objects.filter(kind=ArticleMetric.KIND_VIEW).aggregate(n=Sum('count'))['n'] or 0
     return {
         'paystack': {
@@ -78,7 +79,8 @@ def _status(request):
             'public_key': (public[:12] + '…' + public[-4:]) if len(public) > 16 else public,
             'webhook_url': request.build_absolute_uri(reverse('paystack_webhook')),
         },
-        'fees': fees,
+        'journals': [{'id': j.pk, 'short_name': j.short_name, 'name': j.name} for j in Journal.objects.order_by('name')],
+        'google': {'configured': google_auth.is_configured(), 'redirect_uri': google_auth.redirect_uri(request)},
         'email': {
             'from_address': str(settings.DEFAULT_FROM_EMAIL),
             'backend': backend,
@@ -111,25 +113,6 @@ class SiteSettingsView(APIView):
         ser.is_valid(raise_exception=True)
         ser.save()
         return Response(self._payload(request, obj))
-
-
-class JournalFeeView(APIView):
-    permission_classes = (IsAuthenticated, IsSiteAdmin)
-
-    def put(self, request, journal_id):
-        journal = get_object_or_404(Journal, pk=journal_id)
-        try:
-            from decimal import Decimal, InvalidOperation
-            amount = Decimal(str(request.data.get('amount', '0')).replace(',', ''))
-        except InvalidOperation:
-            raise ValidationError({'amount': 'Enter an amount, e.g. 25000.'})
-        if amount < 0 or amount >= Decimal('100000000'):
-            raise ValidationError({'amount': 'Enter an amount between 0 and 99,999,999.'})
-        fee, _ = JournalFee.objects.get_or_create(journal=journal)
-        fee.amount = amount
-        fee.is_active = bool(request.data.get('is_active')) and amount > 0
-        fee.save()
-        return Response(next(f for f in _status(request)['fees'] if f['journal'] == journal.pk))
 
 
 class TestEmailView(APIView):

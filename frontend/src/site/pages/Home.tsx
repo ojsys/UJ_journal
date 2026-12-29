@@ -1,7 +1,7 @@
 import { Link } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { pub, useSite, useTitle } from '../hooks'
-import { ArticleItem, IssueCardLink, JournalCardLink, PageState } from '../parts'
+import { ArticleItem, IndexingStrip, IssueCardLink, JournalCardLink, MostRead, PageState, StatsStrip } from '../parts'
 import type { HomeData } from '../types'
 
 export default function HomePage() {
@@ -26,6 +26,8 @@ export default function HomePage() {
         </div>
       </section>
 
+      <div className="wrap"><StatsStrip s={data.stats} /></div>
+
       <section className="wrap section">
         <div className="section__head"><h2>Our journals</h2><Link to="/journals" className="small">All journals →</Link></div>
         <div className="journal-cards">{data.journals.map((j) => <JournalCardLink key={j.slug} j={j} />)}</div>
@@ -48,6 +50,7 @@ export default function HomePage() {
               {data.featured_issues.map((i) => <IssueCardLink key={i.id} i={i} showJournal />)}
             </section>
           )}
+          <MostRead articles={data.most_read} showJournal />
           <section className="side-card">
             <h2>Publish with us</h2>
             <p className="small">Every manuscript is double-blind peer reviewed by specialists. Accepted articles are free to read online.</p>
@@ -56,6 +59,7 @@ export default function HomePage() {
           </section>
         </aside>
       </div>
+      <IndexingStrip services={data.indexing} />
     </>
   )
 }

@@ -1,4 +1,4 @@
-import { NavLink, Outlet, useParams } from 'react-router'
+import { Navigate, NavLink, Outlet, useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { pub } from '../hooks'
 import { PageState } from '../parts'
@@ -6,6 +6,14 @@ import type { JournalHomeData } from '../types'
 
 export const useJournal = (slug: string) =>
   useQuery({ queryKey: ['public', 'journal', slug], queryFn: () => pub<JournalHomeData>(`journals/${slug}/`) })
+
+/** /journals/x/current-issue always opens the newest issue. */
+export function CurrentIssue() {
+  const { slug = '' } = useParams()
+  const { data: j } = useJournal(slug)
+  if (!j) return null
+  return <Navigate replace to={`/journals/${slug}/issues${j.latest_issue ? `/${j.latest_issue.id}` : ''}`} />
+}
 
 export default function JournalLayout() {
   const { slug = '' } = useParams()
@@ -28,6 +36,7 @@ export default function JournalLayout() {
             <NavLink end to={`/journals/${slug}`}>Home</NavLink>
             <NavLink to={`/journals/${slug}/issues`}>Issues</NavLink>
             <NavLink to={`/journals/${slug}/editorial-board`}>Editorial board</NavLink>
+            <NavLink to={`/journals/${slug}/fees`}>Fees</NavLink>
             {j.pages.map((p) => <NavLink key={p.slug} to={`/journals/${slug}/p/${p.slug}`}>{p.title}</NavLink>)}
           </nav>
         </div>

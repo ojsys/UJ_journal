@@ -197,6 +197,13 @@ PAYSTACK_PUBLIC_KEY = config('PAYSTACK_PUBLIC_KEY', default='')
 PAYSTACK_CALLBACK_URL = config('PAYSTACK_CALLBACK_URL', default='')
 
 
+# Sign in with Google — blank hides the button. Create an OAuth client (type
+# "Web application") at https://console.cloud.google.com/apis/credentials and add
+# the redirect address shown in the console under Site settings → Integrations.
+GOOGLE_CLIENT_ID = config('GOOGLE_CLIENT_ID', default='')
+GOOGLE_CLIENT_SECRET = config('GOOGLE_CLIENT_SECRET', default='')
+
+
 # ---------------------------------------------------------------------------
 # JSON API for the React frontend (frontend/). Same-origin session auth, so
 # the API uses the normal login cookie and Django's CSRF protection.

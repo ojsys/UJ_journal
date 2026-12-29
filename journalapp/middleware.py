@@ -4,7 +4,7 @@ from django.shortcuts import render
 from .models import JournalRole, SiteSettings
 
 #: Paths that stay reachable during maintenance, so staff can sign in.
-OPEN_PREFIXES = ('/login', '/logout', '/password-reset', '/admin', '/console', '/api/', '/static/', '/media/')
+OPEN_PREFIXES = ('/login', '/logout', '/auth/', '/payments/', '/password-reset', '/admin', '/console', '/api/', '/static/', '/media/')
 
 
 def is_staff_member(user):

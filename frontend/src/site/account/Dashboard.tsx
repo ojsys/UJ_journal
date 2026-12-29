@@ -7,7 +7,7 @@ import type { AuthorRow, ReviewRow } from './types'
 
 const PILL: Record<string, string> = {
   Received: 'blue', 'Under review': 'neutral', 'Revisions requested': 'amber', 'Revised, with the editors': 'neutral',
-  Accepted: 'green', 'Accepted, fee due': 'amber', Published: 'green', 'Not accepted': 'red',
+  Accepted: 'green', 'Accepted, fee due': 'amber', 'Processing fee due': 'amber', 'Proof to check': 'amber', Published: 'green', 'Not accepted': 'red',
 }
 export const pillFor = (label: string) => `pill pill--${PILL[label] ?? 'neutral'}`
 
@@ -23,8 +23,8 @@ export default function DashboardPage() {
   const todo = [
     ...(subs.data?.filter((s) => s.needs_action || s.unread_messages) ?? []).map((s) => ({
       key: `s${s.id}`, to: `/submissions/${s.id}`,
-      text: s.status === 'revision_requested' ? `Upload your revised manuscript for ${s.manuscript_id}`
-        : s.unread_messages ? `New message from the editors about ${s.manuscript_id}` : `Pay the publication fee for ${s.manuscript_id}`,
+      text: s.proof_waiting ? `Check the proof of ${s.manuscript_id}` : s.status === 'revision_requested' ? `Upload your revised manuscript for ${s.manuscript_id}`
+        : s.fee_due === 'processing' ? `Pay the processing fee for ${s.manuscript_id}` : s.unread_messages ? `New message from the editors about ${s.manuscript_id}` : `Pay the ${s.fee_due ?? 'publication'} fee for ${s.manuscript_id}`,
     })),
     ...activeReviews.map((r) => ({ key: `r${r.id}`, to: r.url, text: `Review ${r.manuscript_id}, due ${formatDate(r.due)}${r.overdue ? ' (overdue)' : ''}` })),
     ...(revs.data?.filter((r) => r.status !== 'active' && r.unread_messages) ?? []).map((r) => ({

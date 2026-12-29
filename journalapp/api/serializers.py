@@ -105,13 +105,15 @@ class ArticleSerializer(serializers.ModelSerializer):
     file_url = serializers.SerializerMethodField()
     draft = serializers.BooleanField(write_only=True, required=False, default=False)
     publication_date = serializers.DateField(write_only=True, required=False, allow_null=True)
+    references = serializers.CharField(source='extracted_citations', required=False, allow_blank=True)
+    proof = serializers.SerializerMethodField()
 
     class Meta:
         model = Article
         fields = (
             'id', 'issue', 'title', 'abstract', 'keywords', 'page_start', 'page_end',
             'doi', 'file', 'file_url', 'has_pdf', 'status', 'display_status',
-            'published_at', 'authors', 'draft', 'publication_date',
+            'published_at', 'authors', 'draft', 'publication_date', 'references', 'proof',
         )
         read_only_fields = ('status', 'published_at')
         extra_kwargs = {'file': {'write_only': True, 'required': False}}
@@ -121,6 +123,10 @@ class ArticleSerializer(serializers.ModelSerializer):
 
     def get_has_pdf(self, obj):
         return bool(obj.file)
+
+    def get_proof(self, obj):
+        from .proofs import proof_state
+        return proof_state(obj)
 
     def get_file_url(self, obj):
         return obj.file.url if obj.file else None
@@ -278,13 +284,14 @@ class RoleSerializer(serializers.ModelSerializer):
 class UserSerializer(serializers.ModelSerializer):
     name = serializers.SerializerMethodField()
     is_super_admin = serializers.SerializerMethodField()
+    is_owner = serializers.BooleanField(source='is_superuser', read_only=True)
     roles = RoleSerializer(source='journal_roles', many=True, read_only=True)
     status = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = (
-            'id', 'email', 'first_name', 'last_name', 'name', 'is_super_admin',
+            'id', 'email', 'first_name', 'last_name', 'name', 'is_super_admin', 'is_owner',
             'is_active', 'status', 'last_login', 'date_joined', 'roles',
         )
 

@@ -5,9 +5,10 @@ import { api, ApiError, del, get, patch, post } from '../../api/client'
 import { can, PRODUCTION, useMe } from '../../api/auth'
 import type { Article, ArticleAuthor, Issue, IssueDetail, Journal, Volume } from '../../api/types'
 import {
-  Dialog, ErrorNote, Input, PlusIcon, Skeleton, StatusPill, UploadIcon, useToast,
+  Dialog, ErrorNote, Input, PlusIcon, Skeleton, StatusPill, TextArea, UploadIcon, useToast,
 } from '../../components/ui'
 import RichText from '../../components/RichText'
+import ProofPanel from '../../components/Proof'
 
 const toNum = (s: string) => (Number.isFinite(+s) ? +s : 0)
 
@@ -354,11 +355,13 @@ type ArticleFormProps = {
 
 export function ArticleForm({ issue, issueTitle, article, onClose, onSaved, ref, journalId }: ArticleFormProps) {
   const toast = useToast()
+  const qc = useQueryClient()
   const published = article?.status === 'published'
+  const [proof, setProof] = useState(article?.proof)
   const [d, setD] = useState({
     title: article?.title ?? '', abstract: article?.abstract ?? '', keywords: article?.keywords ?? '',
     page_start: article?.page_start ?? '', page_end: article?.page_end ?? '', doi: article?.doi ?? '',
-    publication_date: article?.published_at?.slice(0, 10) ?? '',
+    publication_date: article?.published_at?.slice(0, 10) ?? '', references: article?.references ?? '',
   })
   const [authors, setAuthors] = useState<ArticleAuthor[]>(article?.authors.length ? article.authors : [blankAuthor(true)])
   const [file, setFile] = useState<File | null>(null)
@@ -466,6 +469,9 @@ export function ArticleForm({ issue, issueTitle, article, onClose, onSaved, ref,
         <Input className="span-2" label="Publication date" type="date" value={d.publication_date} onChange={(e) => set('publication_date', e.target.value)} />
       </div>
 
+      <TextArea label="References" rows={6} value={d.references} error={errors.references} hint="One per line. Shown on the article’s page; numbers at the start are removed."
+        onChange={(e) => set('references', e.target.value)} />
+
       <label className={`dropzone ${over ? 'is-over' : ''}`}
         onDragOver={(e) => { e.preventDefault(); setOver(true) }}
         onDragLeave={() => setOver(false)}
@@ -479,6 +485,10 @@ export function ArticleForm({ issue, issueTitle, article, onClose, onSaved, ref,
         <input type="file" accept="application/pdf" className="sr-only" onChange={(e) => pickFile(e.target.files?.[0])} />
       </label>
       {errors.file && <span className="field__error">{errors.file}</span>}
+      {article && proof && <ProofPanel articleId={article.id} proof={proof} onChange={(p) => {
+        setProof(p)
+        qc.invalidateQueries({ queryKey: ['issue'] }); qc.invalidateQueries({ queryKey: ['article', article.id] })
+      }} />}
 
       <div className="spread">
         {article && !published

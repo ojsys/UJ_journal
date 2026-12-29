@@ -82,6 +82,13 @@ REGISTRY = dict([
        '{editor_note}\n\nWe appreciate the work that went into your manuscript and hope you will '
        'consider submitting future work to us.\n\n' + SIGN,
        ('author_name', 'manuscript_title', 'manuscript_id', 'editor_note')),
+    _d('submission_fee_request', 'Processing fee due', AUTHORS, 'the author',
+       'right after they submit, if the journal charges a processing fee',
+       '[{journal_abbr}] Processing fee for {manuscript_id}',
+       'Dear {author_name},\n\nWe have your manuscript "{manuscript_title}" ({manuscript_id}). {journal_name} '
+       'charges a processing fee of {amount}, and the editors will start on it once this is paid.\n\nPay securely '
+       'online here:\n{payment_url}\n\nIf you believe a fee waiver applies, please contact {contact_email}.\n\n' + SIGN,
+       ('author_name', 'manuscript_title', 'manuscript_id', 'amount', 'payment_url')),
     _d('payment_request', 'Publication fee due', AUTHORS, 'the author', 'when an accepted article needs its fee paid',
        '[{journal_abbr}] Publication fee for {manuscript_id}',
        'Dear {author_name},\n\nCongratulations — "{manuscript_title}" has been accepted for publication '
@@ -89,6 +96,12 @@ REGISTRY = dict([
        'online here:\n{payment_url}\n\nOnce payment is confirmed we will publish your article. If you '
        'believe a fee waiver applies, please contact {contact_email}.\n\n' + SIGN,
        ('author_name', 'manuscript_title', 'manuscript_id', 'amount', 'payment_url')),
+    _d('proof_ready', 'Proof ready to check', AUTHORS, 'the author', 'when an editor sends them the typeset proof',
+       '[{journal_abbr}] Please check the proof of {manuscript_id}',
+       'Dear {author_name},\n\nThe typeset version of "{manuscript_title}" is ready. Please read it carefully, '
+       'then approve it or tell us what to correct:\n{submission_url}\n\n{editor_note}\n\nThis is the version '
+       'readers will see, so check names, affiliations, tables and references.\n\n' + SIGN,
+       ('author_name', 'manuscript_title', 'manuscript_id', 'submission_url', 'editor_note')),
     _d('article_published', 'Article published', AUTHORS, 'the author', 'when their article goes live',
        '[{journal_abbr}] Your article is now published',
        'Dear {author_name},\n\n"{article_title}" is now published in {journal_name}{issue_label}:\n'
@@ -197,6 +210,12 @@ REGISTRY = dict([
        '{author_name} uploaded a revised version of {manuscript_id}, "{manuscript_title}".\n\n'
        'Their note:\n{author_notes}\n\nOpen the manuscript:\n{admin_url}',
        ('author_name', 'manuscript_id', 'manuscript_title', 'author_notes', 'admin_url')),
+    _d('editor_proof_response', 'Author answered a proof', EDITORS, 'the journal’s production editors',
+       'when an author approves a proof or asks for corrections',
+       '[{journal_abbr}] {manuscript_id}: {proof_outcome}',
+       '{author_name} has checked the proof of {manuscript_id}, "{manuscript_title}".\n\nOutcome: '
+       '{proof_outcome}\n\nTheir note:\n{author_notes}\n\nOpen the manuscript:\n{admin_url}',
+       ('author_name', 'manuscript_id', 'manuscript_title', 'proof_outcome', 'author_notes', 'admin_url')),
     _d('editor_new_message', 'New message for the editors', EDITORS, 'editors who have worked on the manuscript',
        'when the author or a reviewer sends a message',
        '[{journal_abbr}] {sender_label} wrote about {manuscript_id}',
@@ -247,6 +266,7 @@ SAMPLE = {
     'set_password_url': 'https://josejournals.com/password-reset-confirm/…',
     'assigned_on': '3 December 2026', 'recipient_name': 'Dr Ada Eze', 'sender_label': 'Reviewer 2',
     'message': 'Could you send the tables as a separate file?', 'author_notes': 'Addressed both reviewers’ comments on §3.',
+    'proof_outcome': 'Proof approved',
     'reset_url': 'https://josejournals.com/password-reset-confirm/MQ/abc-123/', 'thread_url': 'https://josejournals.com/submissions/14/', 'amount': 'NGN 25,000.00', 'revision_due': '2 February 2027', 'expires_on': '3 March 2027', 'recommendation': 'Minor revisions',
     'deadline': 'Please submit your review by 31 January 2027.',
     'editor_note': 'A note from the editors:\nPlease tighten the literature review and add page numbers to quotations.',

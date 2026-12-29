@@ -96,6 +96,14 @@ def article_pdf(request, pk):
     from xhtml2pdf import pisa
 
     article = get_object_or_404(Article, pk=pk)
+    if article.status != 'published':
+        # Unpublished work is only for its author and the journal's editors.
+        from django.http import Http404
+        from .permissions import has_journal_role
+        journal = article.issue.journal if article.issue_id else article.journal
+        if not (request.user.is_authenticated and (
+                article.author_id == request.user.pk or has_journal_role(request.user, journal))):
+            raise Http404
     _count_metric(request, article, ArticleMetric.KIND_DOWNLOAD)
 
     # Serve the typeset PDF uploaded by the editors when there is one; only

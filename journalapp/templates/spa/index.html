@@ -20,6 +20,7 @@
   <meta name="robots" content="noindex">
   {% endif %}
   {% if citation %}{% include "spa/_citation_meta.html" with c=citation %}{% endif %}
+  {% if json_ld %}<script type="application/ld+json">{{ json_ld|safe }}</script>{% endif %}
   {% if site_settings.favicon %}<link rel="icon" href="{{ site_settings.favicon.url }}">{% endif %}
   {% if vite_dev_server %}
   <script type="module">

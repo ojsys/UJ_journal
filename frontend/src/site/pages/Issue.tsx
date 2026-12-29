@@ -4,11 +4,13 @@ import { formatLongDate, pub, useTitle } from '../hooks'
 import { ArticleItem, PageState } from '../parts'
 import type { ArticleCard, IssueCard, JournalNav } from '../types'
 
+type Neighbour = { id: number; label: string } | null
+
 export default function IssuePage() {
   const { slug = '', id = '' } = useParams()
   const { data, isLoading, error } = useQuery({
     queryKey: ['public', 'issue', slug, id],
-    queryFn: () => pub<{ journal: JournalNav; issue: IssueCard & { description_html: string }; articles: ArticleCard[] }>(`journals/${slug}/issues/${id}/`),
+    queryFn: () => pub<{ journal: JournalNav; issue: IssueCard & { description_html: string }; articles: ArticleCard[]; newer: Neighbour; older: Neighbour }>(`journals/${slug}/issues/${id}/`),
   })
   useTitle(data && `${data.issue.label} · ${data.journal.short_name}`)
   if (!data) return <PageState isLoading={isLoading} error={error} />
@@ -30,6 +32,12 @@ export default function IssuePage() {
             {articles.length === 0 && <p className="muted">No articles in this issue yet.</p>}
           </div>
         </section>
+        {(data.older || data.newer) && (
+          <nav className="spread" aria-label="Other issues">
+            {data.older ? <Link to={`/journals/${slug}/issues/${data.older.id}`}>← Older: {data.older.label}</Link> : <span />}
+            {data.newer && <Link to={`/journals/${slug}/issues/${data.newer.id}`}>Newer: {data.newer.label} →</Link>}
+          </nav>
+        )}
       </div>
       <aside className="stack">
         {issue.cover && <img src={issue.cover} alt={`Cover of ${issue.label}`} style={{ width: '100%', borderRadius: 12, border: '1px solid var(--border)' }} />}

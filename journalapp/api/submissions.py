@@ -27,6 +27,7 @@ from ..models import (
 )
 from ..permissions import DECISION_ROLES, PRODUCTION_ROLES, WORKFLOW_ROLES, has_journal_role, journals_for
 from .permissions import IsJournalStaff
+from .proofs import proof_state
 
 User = get_user_model()
 
@@ -67,6 +68,8 @@ def _reviews(sub):
 
 
 def _status_label(sub):
+    if sub.status == 'pending' and sub.submission_fee_due:
+        return 'Awaiting fee'
     if sub.status == 'approved' and sub.published_article_id:
         return 'In production'
     if sub.status == 'in_review':
@@ -94,6 +97,11 @@ class _WorkflowView(APIView):
         return sub
 
 
+def _check_fee_settled(sub):
+    if sub.submission_fee_due:
+        raise ValidationError('The author hasn’t paid the processing fee yet. It has to be paid or waived first.')
+
+
 # ------------------------------------------------------------------ list
 
 class SubmissionList(_WorkflowView):
@@ -114,7 +122,7 @@ class SubmissionList(_WorkflowView):
 
         tab = request.query_params.get('tab', 'active')
         qs = base.filter(status__in=TABS[tab]) if tab in TABS else base
-        qs = (qs.select_related('journal', 'author').prefetch_related('assignments')
+        qs = (qs.select_related('journal', 'author').prefetch_related('assignments', 'payments')
               .annotate(unread=Count('messages', filter=Q(messages__from_editor=False, messages__is_read=False)))
               .order_by('-updated_at' if tab != 'new' else 'submitted_at'))
         page = Paginator(qs, 25).get_page(request.query_params.get('page'))
@@ -182,19 +190,23 @@ def _detail(sub, user):
     produce = has_journal_role(user, j, roles=PRODUCTION_ROLES)
     has_copy = any(v.is_review_copy for v in versions)
     fee = sub.active_fee
-    payments = list(sub.payments.order_by('-created_at')) if hasattr(sub, 'payments') else []
+    payments = list(sub.payments.order_by('-created_at'))
+    unpaid = sub.submission_fee_due
+    processing = sub.submission_fee_payments
     article = sub.published_article
+    short = reviews_short(sub, rules)
 
     actions = {
-        'upload_review_copy': sub.status not in FINAL and sub.status != 'revision_requested',
-        'assign': has_copy and sub.status not in FINAL and sub.status != 'revision_requested',
+        'upload_review_copy': not unpaid and sub.status not in FINAL and sub.status != 'revision_requested',
+        'assign': has_copy and not unpaid and sub.status not in FINAL and sub.status != 'revision_requested',
         'request_revision': sub.status in DECIDABLE,
         'accept': decide and sub.status in DECIDABLE,
         'reject': decide and sub.status not in FINAL,
         'new_round': sub.status in ('revised', 'with_editor') and bool(completed),
         'share_reviews': bool(completed) and sub.status not in ('published', 'rejected'),
         'send_to_production': produce and sub.status in ('approved', 'awaiting_payment') and not article,
-        'waive_fee': decide and sub.requires_payment and sub.status in ('approved', 'awaiting_payment'),
+        'waive_fee': decide and bool(unpaid or (sub.requires_payment
+                                                and sub.status in ('approved', 'awaiting_payment'))),
     }
     return {
         'id': sub.pk, 'manuscript_id': sub.anonymized_identifier, 'title': sub.title or '(untitled)',
@@ -209,19 +221,22 @@ def _detail(sub, user):
         'has_review_copy': has_copy,
         'assignments': [_assignment_row(a, rules.review_days) for a in assignments if a.role == 'reviewer'],
         'reviewers_target': rules.reviewers_per_manuscript,
+        'reviews_short': short,
         'log': [{'action': entry.action, 'by': _person(entry.user) if entry.user_id else 'Reviewer / system',
                  'at': entry.timestamp, 'details': entry.details}
                 for entry in sub.logs.select_related('user').order_by('-timestamp')[:40]],
         'fee': {
             'amount': f'{fee.currency} {fee.amount:,.2f}' if fee else None,
             'settled': sub.is_paid,
-            'payments': [{'status': p.get_status_display(), 'amount': f'{p.currency} {p.amount:,.2f}',
+            'processing': ({'amount': f'{processing[0].currency} {processing[0].amount:,.2f}', 'settled': not unpaid}
+                           if processing else None),
+            'payments': [{'kind': p.get_kind_display(), 'status': p.get_status_display(), 'amount': f'{p.currency} {p.amount:,.2f}',
                           'at': p.created_at} for p in payments],
         },
         'article': ({'id': article.pk, 'title': article.title, 'status': article.status,
                      'issue': (f'Vol. {article.issue.volume}' + (f', No. {article.issue.number}' if article.issue.number else ''))
                      if article.issue_id else None,
-                     'issue_id': article.issue_id} if article else None),
+                     'issue_id': article.issue_id, 'proof': proof_state(article)} if article else None),
         'actions': actions,
     }
 
@@ -246,6 +261,7 @@ class ReviewCopyUpload(_WorkflowView):
             raise ValidationError({'document': 'The file must be 20 MB or smaller.'})
         if sub.status in FINAL or sub.status == 'revision_requested':
             raise ValidationError('A review copy can’t be added at this stage.')
+        _check_fee_settled(sub)
         with transaction.atomic():
             v = DocumentVersion.objects.create(
                 submission=sub, uploaded_by=request.user, document=doc, is_review_copy=True,
@@ -308,6 +324,7 @@ class AssignReviewer(_WorkflowView):
             raise ValidationError('Upload a review copy first. Reviewers must never receive the author’s original.')
         if sub.status in FINAL or sub.status == 'revision_requested':
             raise ValidationError('Reviewers can’t be assigned at this stage.')
+        _check_fee_settled(sub)
         key = str(request.data.get('reviewer', ''))
         kind, _, rid = key.partition('-')
         if kind == 'user':
@@ -410,6 +427,21 @@ class RemindReviewer(_AssignmentView):
 
 # -------------------------------------------------------------- decisions
 
+def reviews_short(sub, rules):
+    """How many more reviews a decision needs, when the journal enforces a minimum."""
+    if not rules.require_min_reviews:
+        return 0
+    done = [a for a in _reviews(sub) if a.status == 'completed']
+    return max(0, rules.reviewers_per_manuscript - len(done))
+
+
+def _check_enough_reviews(sub):
+    n = reviews_short(sub, SiteSettings.load())
+    if n:
+        raise ValidationError(f'{n} more review{"s are" if n != 1 else " is"} needed before this decision. '
+                              'Super admins can change the rule in Site settings.')
+
+
 class Decide(_WorkflowView):
     """``{"decision": "revise" | "accept" | "reject" | "new_round", "notes": ""}``"""
 
@@ -419,12 +451,15 @@ class Decide(_WorkflowView):
         notes = (request.data.get('notes') or '').strip()
         ctx = emails.submission_context(sub, request)
         decider = has_journal_role(request.user, sub.journal, roles=DECISION_ROLES)
+        if decision != 'reject':
+            _check_fee_settled(sub)
 
         if decision == 'revise':
             if sub.status not in DECIDABLE:
                 raise ValidationError('Revisions can’t be requested at this stage.')
             if not notes:
                 raise ValidationError({'notes': 'Tell the author what to change.'})
+            _check_enough_reviews(sub)
             sub.status = 'revision_requested'
             sub.save(update_fields=['status', 'updated_at'])
             log(sub, request.user, 'Revision requested', {'notes': notes})
@@ -437,6 +472,7 @@ class Decide(_WorkflowView):
                 raise PermissionDenied('Only the Editor-in-Chief can accept a manuscript.')
             if sub.status not in DECIDABLE:
                 raise ValidationError('This manuscript can’t be accepted at this stage.')
+            _check_enough_reviews(sub)
             sub.status = 'approved'
             sub.save(update_fields=['status', 'updated_at'])
             log(sub, request.user, 'Submission approved', {'notes': notes})
@@ -493,16 +529,17 @@ class WaiveFee(_WorkflowView):
     journal_roles = DECISION_ROLES
 
     def post(self, request, pk):
-        from ..payment_views import _new_reference, _pending_payment
+        from ..payment_views import _new_reference, _pending_payment, announce_submission
         sub = self.load(request, pk, roles=DECISION_ROLES)
-        if not sub.requires_payment:
+        processing = sub.submission_fee_due
+        if not processing and not sub.requires_payment:
             raise ValidationError('There is no fee to waive.')
         reason = (request.data.get('reason') or '').strip()
         if not reason:
             raise ValidationError({'reason': 'Give a reason for the waiver; it is kept in the record.'})
         fee = sub.active_fee
         with transaction.atomic():
-            p = _pending_payment(sub) or Payment.objects.create(
+            p = processing or _pending_payment(sub) or Payment.objects.create(
                 submission=sub, author=sub.author, amount=fee.amount, currency=fee.currency,
                 reference=_new_reference())
             p.status, p.waived_by, p.waiver_reason = 'waived', request.user, reason
@@ -510,7 +547,9 @@ class WaiveFee(_WorkflowView):
             if sub.status == 'awaiting_payment':
                 sub.status = 'approved'
                 sub.save(update_fields=['status', 'updated_at'])
-            log(sub, request.user, 'Publication fee waived', {'reason': reason})
+            log(sub, request.user, f'{p.get_kind_display()} waived', {'reason': reason})
+        if processing:
+            announce_submission(sub, request)
         return Response(_detail(self.load(request, pk, roles=DECISION_ROLES), request.user))
 
 
@@ -557,6 +596,7 @@ class SendToProduction(_WorkflowView):
                 abstract=clean_html(meta.get('abstract', '')), keywords=(meta.get('keywords') or '')[:255], content='',
                 author=sub.author, journal=sub.journal, issue=issue, status='accepted',
                 final_document=source.name if source else None,
+                extracted_citations=meta.get('citations', ''),
             )
             ArticleAuthor.objects.create(
                 article=article, name=_person(sub.author), email=sub.author.email,

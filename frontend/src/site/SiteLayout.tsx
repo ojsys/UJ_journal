@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { BookIcon } from '../components/ui'
+import Analytics, { askAgain } from './Analytics'
 import { useSite } from './hooks'
+
+const SOCIAL: Record<string, string> = { facebook: 'Facebook', twitter: 'X', instagram: 'Instagram', linkedin: 'LinkedIn' }
 
 export default function SiteLayout() {
   const { data: site } = useSite()
@@ -26,6 +29,7 @@ export default function SiteLayout() {
             <JournalsMenu />
             <NavLink to="/archives">Archives</NavLink>
             <NavLink to="/articles/search">Search</NavLink>
+            {site?.pages.some((p) => p.path === '/about/') && <NavLink to="/about/">About</NavLink>}
             <span className="site-nav__spacer" />
             <Account />
             <Link className="btn btn--primary btn--sm" to="/submissions/new/">Submit a manuscript</Link>
@@ -39,38 +43,56 @@ export default function SiteLayout() {
 
       <footer className="site-foot">
         <div className="wrap site-foot__grid">
-          <div className="stack" style={{ gap: 8 }}>
-            <strong>{site?.site_title ?? 'Jos eJournals'}</strong>
-            {site?.site_description && <p className="small">{site.site_description}</p>}
-          </div>
-          <div className="stack" style={{ gap: 6 }}>
-            <strong>Journals</strong>
-            {site?.journals.map((j) => <Link key={j.slug} to={`/journals/${j.slug}`}>{j.name}</Link>)}
-          </div>
-          <div className="stack" style={{ gap: 6 }}>
-            <strong>Get involved</strong>
-            <Link to="/submissions/new/">Submit a manuscript</Link>
-            {site?.accept_reviewer_applications && <Link to="/reviewers/apply/">Volunteer as a reviewer</Link>}
-            <Link to="/archives">Archives</Link>
-          </div>
-          <address className="stack" style={{ gap: 6, fontStyle: 'normal' }}>
-            <strong>Contact</strong>
-            {site?.postal_address && <span style={{ whiteSpace: 'pre-line' }}>{site.postal_address}</span>}
-            {site?.contact_email && <a href={`mailto:${site.contact_email}`}>{site.contact_email}</a>}
-            {site?.contact_phone && <a href={`tel:${site.contact_phone.replace(/\s/g, '')}`}>{site.contact_phone}</a>}
+          <div className="site-foot__brand">
+            <Link to="/" className="site-foot__name">
+              {site?.logo ? <img src={site.logo} alt="" height={36} /> : <span className="brand__mark"><BookIcon size={18} /></span>}
+              <strong>{site?.site_title ?? 'Jos eJournals'}</strong>
+            </Link>
+            <p>{site?.site_description || 'Peer-reviewed research from the University of Jos, free to read.'}</p>
+            <address>
+              {site?.postal_address && <span style={{ whiteSpace: 'pre-line' }}>{site.postal_address}</span>}
+              {site?.contact_email && <a href={`mailto:${site.contact_email}`}>{site.contact_email}</a>}
+              {site?.contact_phone && <a href={`tel:${site.contact_phone.replace(/\s/g, '')}`}>{site.contact_phone}</a>}
+            </address>
             {site && Object.keys(site.social).length > 0 && (
-              <span className="row" style={{ gap: 12 }}>
-                {Object.entries(site.social).map(([k, url]) => <a key={k} href={url} rel="noreferrer" target="_blank" style={{ textTransform: 'capitalize' }}>{k}</a>)}
+              <span className="row" style={{ gap: 14 }}>
+                {Object.entries(site.social).map(([k, url]) => <a key={k} href={url} rel="noreferrer" target="_blank">{SOCIAL[k] ?? k}</a>)}
               </span>
             )}
-          </address>
+          </div>
+          <FootLinks title="Journals">
+            {site?.journals.map((j) => <Link key={j.slug} to={`/journals/${j.slug}`}>{j.name}</Link>)}
+            <Link to="/archives">Archives</Link>
+            <Link to="/articles/search?sort=views">Most read</Link>
+            <Link to="/articles/search">Search articles</Link>
+          </FootLinks>
+          <FootLinks title="Authors">
+            <Link to="/submissions/new/">Submit a manuscript</Link>
+            <Link to="/submissions/">Track your submission</Link>
+            {!site?.user && <Link to="/register/">Create an account</Link>}
+          </FootLinks>
+          <FootLinks title="Editors and reviewers">
+            {site?.accept_reviewer_applications && <Link to="/reviewers/apply/">Volunteer as a reviewer</Link>}
+            <Link to="/verify-certificate">Verify a certificate</Link>
+            <Link to="/for-editors">Help for editors</Link>
+          </FootLinks>
+          <FootLinks title="About">
+            {site?.pages.map((p) => <Link key={p.path} to={p.path}>{p.title}</Link>)}
+            <Link to="/contact">Contact us</Link>
+          </FootLinks>
         </div>
         <div className="wrap small site-foot__base">
-          {site?.footer_text || `© ${new Date().getFullYear()} ${site?.site_title ?? 'Jos eJournals'}`}
+          <span>{site?.footer_text || `© ${new Date().getFullYear()} ${site?.site_title ?? 'Jos eJournals'}`}</span>
+          {site?.analytics_id && <button type="button" onClick={askAgain}>Cookie choices</button>}
         </div>
       </footer>
+      <Analytics />
     </div>
   )
+}
+
+function FootLinks({ title, children }: { title: string; children: ReactNode }) {
+  return <nav className="site-foot__links" aria-label={title}><strong>{title}</strong>{children}</nav>
 }
 
 function JournalsMenu() {

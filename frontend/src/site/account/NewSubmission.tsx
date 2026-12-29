@@ -48,7 +48,7 @@ export default function NewSubmissionPage() {
     },
     onSuccess: (s) => {
       qc.invalidateQueries({ queryKey: ['me'] })
-      toast(`Submitted as ${s.manuscript_id}. We’ve emailed you a confirmation.`)
+      toast(s.fee_due ? `Saved as ${s.manuscript_id}. Pay the processing fee to send it to the editors.` : `Submitted as ${s.manuscript_id}. We’ve emailed you a confirmation.`)
       nav(`/submissions/${s.id}`)
     },
     onError,
@@ -72,6 +72,7 @@ export default function NewSubmissionPage() {
                   <span className="stack" style={{ gap: 2 }}>
                     <strong><span style={{ color: j.color }}>{j.short_name}</span> · {j.name}</strong>
                     {j.tagline && <span className="small muted">{j.tagline}</span>}
+                    {j.submission_fee && <span className="small">Processing fee, paid when you submit: {j.submission_fee}</span>}
                     {j.fee && <span className="small">Publication fee if accepted: {j.fee}</span>}
                   </span>
                 </label>
@@ -107,6 +108,7 @@ export default function NewSubmissionPage() {
             hint="Anything the editors should know: what the paper contributes, related work you’ve published, conflicts of interest." />
         </section>
 
+        {journal?.submission_fee && <p className="notice notice--blue">After you submit, you’ll be asked to pay the {journal.submission_fee} processing fee. The editors start on your manuscript once it’s paid.</p>}
         <div className="spread">
           <Link to="/dashboard/">Cancel</Link>
           <div className="row">

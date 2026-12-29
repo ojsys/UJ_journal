@@ -9,6 +9,8 @@ import DashboardPage from './admin/pages/Dashboard'
 import BoardPage from './admin/pages/Board'
 import ReviewersPage from './admin/pages/Reviewers'
 import EmailsPage from './admin/pages/Emails'
+import FeesPage from './admin/pages/Fees'
+import SitePagesPage from './admin/pages/SitePages'
 import SettingsPage from './admin/pages/Settings'
 import ArticlesPage from './admin/pages/Articles'
 import SubmissionsPage from './admin/pages/Submissions'
@@ -33,6 +35,8 @@ export const router = createBrowserRouter([
       { path: 'board', element: <BoardPage /> },
       { path: 'users', element: <UsersPage /> },
       { path: 'emails', element: <EmailsPage /> },
+      { path: 'fees', element: <FeesPage /> },
+      { path: 'pages', element: <SitePagesPage /> },
       { path: 'settings', element: <SettingsPage /> },
       { path: '*', element: <Pending title="Page not found" /> },
     ],
