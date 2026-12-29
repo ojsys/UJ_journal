@@ -134,6 +134,40 @@
   .icards--row .icard .small { font-size: 12px; }
 }
 
+/* archives: issues on the left, the chosen issue's articles on the right.
+   The minimum height leaves room to scroll to the issue while its articles load. */
+.arch { min-height: 100vh; display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 32px; align-items: start; }
+.arch__list { display: grid; gap: 20px; position: sticky; top: 80px; max-height: calc(100vh - 96px); overflow-y: auto; padding: 2px; }
+.arch__list ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.arch__item { width: 100%; display: flex; gap: 14px; align-items: center; padding: 10px; font: inherit; text-align: left; color: var(--ink); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }
+.arch__item:hover { border-color: var(--border-input); }
+.arch__item[aria-current="true"], .arch__item[aria-expanded="true"] { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
+.arch__item img, .arch__nocover { width: 54px; height: 72px; border-radius: 6px; object-fit: cover; flex: none; background: var(--surface-2); }
+.arch__label { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.arch__chev { width: 8px; height: 8px; flex: none; margin-right: 6px; border: solid var(--muted); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+.arch__panel, .arch__list li { scroll-margin-top: 80px; }
+.arch__panel .arch__head { margin-bottom: 4px; }
+.arch .aitem { padding: 18px 0; gap: 8px 24px; grid-template-columns: auto 1fr; }
+.arch .aitem:first-child { padding-top: 0; } .arch .aitem:last-child { padding-bottom: 0; }
+.arch .aitem__facts { display: flex; }
+.arch .aitem__pdf { white-space: nowrap; }
+.arch .aitem__head { grid-column: 1 / -1; }
+.arch .aitem__title { font-size: 17px; }
+.arch .aitem__facts, .arch .aitem__body { grid-column: auto; grid-row: auto; padding: 0; }
+.arch__head { display: flex; gap: 20px; padding-bottom: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--divider); flex-wrap: wrap; }
+.arch__head img { width: 96px; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
+.arch__title { flex: 1; min-width: 0; display: grid; gap: 4px; align-content: center; }
+.arch__title h2 { font-size: 24px; }
+.arch__actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+@media (max-width: 900px) {
+  .arch { grid-template-columns: 1fr; }
+  .arch__list { position: static; max-height: none; overflow: visible; }
+  .arch__chev { transform: rotate(135deg); margin-right: 10px; }
+  .arch__item[aria-expanded="true"] .arch__chev { transform: rotate(-45deg); }
+  .arch__inline { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; margin-top: 8px; }
+  .arch__head { padding-bottom: 16px; margin-bottom: 16px; }
+}
+
 /* journal header */
 .jhead { color: #fff; padding: 36px 0 0; }
 .jhead__top { display: flex; gap: 20px; align-items: center; }
