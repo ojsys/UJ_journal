@@ -109,6 +109,8 @@
 .aitem__abs + .aitem__pdf { margin-top: 10px; }
 .aitem__pdf { display: inline-block; font-size: 14px; font-weight: 500; }
 .aitem__long { display: none; }
+/* the date, pages and DOI line on an article's own page */
+.aitem__meta { font-size: 14px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 16px; }
 @container (max-width: 420px) {
   .aitem__facts { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
 }

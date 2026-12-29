@@ -191,6 +191,8 @@ class IssuePublish(APIView):
             )
         now = timezone.now()
         newly = []
+        # A date set beforehand means a back issue being added: old news, so no emails.
+        news = [a for a in articles if a.status != 'published' and not a.published_at]
         with transaction.atomic():
             for a in articles:
                 if a.status != 'published':
@@ -201,7 +203,7 @@ class IssuePublish(APIView):
             issue.is_published = True
             issue.published_date = issue.published_date or timezone.localdate()
             issue.save(update_fields=['is_published', 'published_date'])
-        _announce_published(request, issue, newly)
+        _announce_published(request, issue, news)
         from .submissions import mark_published
         mark_published(newly, request.user)
         return Response(IssueDetailSerializer(issue, context={'request': request}).data)

@@ -37,7 +37,7 @@ export default function ArticlePage() {
             </ul>
             <div className="aitem__meta">
               {a.published_at && <span>Published {formatLongDate(a.published_at)}</span>}
-              {a.pages && <span>pp. {a.pages}</span>}
+              {a.pages && <span>pp. {a.pages.replace('-', '–')}</span>}
               {a.doi && <a href={`https://doi.org/${a.doi}`} target="_blank" rel="noreferrer">doi.org/{a.doi}</a>}
             </div>
           </div>
